@@ -69,6 +69,22 @@ describe('parseRunMeta', () => {
     assert.deepEqual(paths(parseRunMeta({ ...meta, startedAt: '2027-02-29T00:00:00Z' })), ['meta.startedAt']);
   });
 
+  it('accepts the first and last instants with a four-digit UTC year', () => {
+    const first = parseRunMeta({ ...meta, startedAt: '0000-01-01T01:00:00+01:00' });
+    assert.ok(first.ok);
+    assert.equal(first.value.startedAt, '0000-01-01T00:00:00.000Z');
+    const last = parseRunMeta({ ...meta, startedAt: '9999-12-31T23:59:59.999Z' });
+    assert.ok(last.ok);
+    assert.equal(last.value.startedAt, '9999-12-31T23:59:59.999Z');
+  });
+
+  it('names line separators and bidi controls in the message, and still allows emoji with joiners', () => {
+    assert.deepEqual(errors(parseRunMeta({ ...meta, branch: 'a\u202Eb' })), [
+      { path: 'meta.branch', message: 'must not contain line separators or bidi controls' },
+    ]);
+    assert.ok(parseRunMeta({ ...meta, workflow: '\u{1F469}\u200D\u{1F4BB} CI' }).ok);
+  });
+
   it('drops unknown keys so newer uploaders still work', () => {
     const result = parseRunMeta({ ...meta, runnerName: 'gh-hosted-12' });
     assert.ok(result.ok);
@@ -119,6 +135,12 @@ describe('parseRunMeta', () => {
     ['a blank branch', { ...meta, branch: '   ' }, 'meta.branch'],
     ['a newline in the workflow', { ...meta, workflow: 'CI\nfake' }, 'meta.workflow'],
     ['a non-string os', { ...meta, os: 1 }, 'meta.os'],
+    ['a bidi override in the branch', { ...meta, branch: 'fix/\u202Etxt.exe' }, 'meta.branch'],
+    ['a bidi isolate in the job', { ...meta, job: 'test\u2067x' }, 'meta.job'],
+    ['a line separator in the job', { ...meta, job: 'test\u2028fake' }, 'meta.job'],
+    ['a paragraph separator in the workflow', { ...meta, workflow: 'CI\u2029fake' }, 'meta.workflow'],
+    ['a time before year 0 once the offset is applied', { ...meta, startedAt: '0000-01-01T00:00:00+01:00' }, 'meta.startedAt'],
+    ['a time after year 9999 once the offset is applied', { ...meta, startedAt: '9999-12-31T23:30:00-01:00' }, 'meta.startedAt'],
   ];
   for (const [name, value, path] of invalid) {
     it(`rejects ${name}`, () => {
@@ -149,6 +171,10 @@ describe('parseUpload', () => {
       reports: [report, { name: '', xml: jest }, { name: 'b.xml', xml: '  ' }, 'c.xml'],
     });
     assert.deepEqual(paths(result), ['meta.sha', 'reports[1].name', 'reports[2].xml', 'reports[3]']);
+  });
+
+  it('rejects a report name with a bidi control', () => {
+    assert.deepEqual(paths(parseUpload({ meta, reports: [{ name: 'a\u202Elmx.exe', xml: '<x/>' }] })), ['reports[0].name']);
   });
 
   it('requires 1 to MAX_REPORTS reports', () => {

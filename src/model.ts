@@ -72,6 +72,15 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 /** C0 controls, DEL and C1 controls. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/**
+ * Line and paragraph separators, which many renderers treat as a newline, and bidi
+ * controls, which can make a name display reversed. Zero-width joiners stay allowed
+ * so emoji sequences in workflow names still work.
+ */
+const LINE_OR_BIDI = /[\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** Earliest and latest instants whose UTC ISO string has a four-digit year. */
+const MIN_TIME = new Date(0).setUTCFullYear(0, 0, 1); // Date.UTC would read year 0 as 1900.
+const MAX_TIME = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
 /**
  * Reads an ISO 8601 time with a zone into epoch milliseconds. Unlike `Date.parse`, an
@@ -90,7 +99,8 @@ function parseIsoTime(text: string): number | undefined {
   if (!exact || offsetHours > 23 || offsetMinutes > 59) return undefined;
   const offset = (m[8] === '-' ? -1 : 1) * (offsetHours * 60 + offsetMinutes) * 60_000;
   const millis = Number((m[7] ?? '').padEnd(3, '0').slice(0, 3));
-  return local.getTime() + millis - offset;
+  const time = local.getTime() + millis - offset;
+  return time >= MIN_TIME && time <= MAX_TIME ? time : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -101,7 +111,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function nameProblem(value: unknown, max: number = MAX_NAME_LENGTH): string | undefined {
   if (typeof value !== 'string' || value.trim() === '') return 'must be a non-empty string';
   if (value.length > max) return `must be at most ${max} characters`;
-  return CONTROL.test(value) ? 'must not contain control characters' : undefined;
+  if (CONTROL.test(value)) return 'must not contain control characters';
+  return LINE_OR_BIDI.test(value) ? 'must not contain line separators or bidi controls' : undefined;
 }
 
 /**
