@@ -19,7 +19,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: fixtures in the shapes produced by Jest (jest-junit), Vitest, pytest, gotestsum, Surefire and RSpec (written for tests), each with expected output.
 
 ### FH-003 Run metadata model
-- Status: todo
+- Status: done (PR #3)
 - Size: S
 - Depends on: FH-002
 - Goal: `src/model.ts` with `RunMeta {repo, workflow, job, runId, attempt, sha, branch, os, startedAt}` and `Observation {meta, result}`; validators for upload payloads.
