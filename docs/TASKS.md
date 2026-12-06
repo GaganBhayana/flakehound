@@ -74,11 +74,48 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Goal: `src/report.ts` renders a Markdown summary for PR comments and a weekly report.
 - Acceptance: snapshot tests.
 
-## M1 Service (outline, detailed by the weekly planning session)
+## M1 Service (target May 2027)
 
-- FH-011 Upload GitHub Action (`action.yml`) that finds JUnit files and posts them.
-- FH-012 Ingest API on forge-core with auth per installation.
-- FH-013 Storage schema (Postgres) and in-memory adapter.
-- FH-014 Detector job and PR comment.
-- FH-015 Explainer with forge-core LLM layer.
-- FH-016 Quarantine PR + tracking issue.
+Tasks that need forge-core list it as an external dependency: they wait until forge-core v0.1.0 is tagged and this repo depends on it.
+
+### FH-011 Upload GitHub Action
+- Status: todo
+- Size: M
+- Depends on: FH-003
+- Goal: `action.yml` (Node 22 action) and `src/action/upload.ts` that globs JUnit files (default `**/junit*.xml`, `**/TEST-*.xml`, configurable), reads run metadata from the standard `GITHUB_*` environment variables, checks the payload with `parseUpload`, and posts it to the ingest URL with the job's OIDC token. Caps the number of files and total bytes, skips symlinks and paths outside the workspace, and never fails the user's job on an upload error unless `fail-on-error: true`.
+- Acceptance: tests that run the entry with a fake environment, a temp workspace and a fake `fetch`: files found, caps applied, a symlink skipped, upload error tolerated and reported; `docs/` has a workflow example.
+
+### FH-012 Ingest API with per-installation auth
+- Status: todo
+- Size: M
+- Depends on: FH-003, FH-013; external: forge-core v0.1.0 tag
+- Goal: `src/ingest/server.ts`: a `node:http` handler for `POST /v1/uploads` that verifies the GitHub Actions OIDC token (issuer, audience, `repository` claim, signature against the cached JWKS), maps the repository to its installation, caps the body size, validates the payload, normalises the JUnit files and stores the observations. Replies 202 with a count; 400/401/413 with a short reason and no echo of the input.
+- Acceptance: tests with a locally generated key pair and JWKS for a valid upload, a wrong audience, an expired token, a repo without an installation, an oversized body and invalid XML.
+
+### FH-013 Storage schema and in-memory adapter
+- Status: todo
+- Size: M
+- Depends on: FH-003
+- Goal: `src/store/types.ts` defines a `ResultStore` (append observations idempotently by run id and attempt, read a test's history by repo and time window, list tests seen on a SHA). `src/store/memory.ts` implements it; `src/store/schema.sql` holds the Postgres tables and indexes sized for about 1 KB per result. The Postgres adapter takes an injected `query(sql, params)` function so the driver choice can be recorded in `docs/PLAN.md` before any runtime dependency is added.
+- Acceptance: a shared contract test suite run against the in-memory adapter (re-upload of the same attempt is a no-op, window queries, many repos); the schema file is checked for every column the adapter uses.
+
+### FH-014 Detector job and PR comment
+- Status: todo
+- Size: M
+- Depends on: FH-005, FH-007, FH-010, FH-013; external: forge-core v0.1.0 tag
+- Goal: `src/jobs/detect.ts` runs after each ingested run: reads recent history from the store, labels tests with FH-005, groups failures with FH-007, and when a pull request's run failed only on tests already known as flaky, posts or updates one sticky comment ("known flaky, safe to rerun") through forge-core's GitHub client.
+- Acceptance: tests with the in-memory store and forge-core's fake HTTP client for a known-flaky failure (comment), a new failure (no comment), a re-run (comment updated, not duplicated) and a push run with no PR.
+
+### FH-015 Failure explainer with the forge-core LLM layer
+- Status: todo
+- Size: M
+- Depends on: FH-007; external: forge-core v0.1.0 tag
+- Goal: `src/explain/explain.ts` builds a budgeted, guarded prompt for a new cluster (failure samples and test source wrapped with `asUntrustedData`) and parses a JSON answer `{ category: timing|ordering|shared-state|network|randomness|resource|unknown, confidence, evidence: [{ sample, quote }] }`, validated with forge-core's schema module. Quotes must appear in the samples; ones that don't are dropped. Only new clusters are explained.
+- Acceptance: tests with forge-core's fake provider for a valid answer, invalid JSON, a made-up quote (dropped), a budget refusal and a cluster that was already explained (no call).
+
+### FH-016 Quarantine PR and tracking issue
+- Status: todo
+- Size: M
+- Depends on: FH-009, FH-014; external: forge-core v0.1.0 tag
+- Goal: `src/jobs/quarantine.ts` opens a tracking issue for a flaky test, then a branch and PR that applies the FH-009 edit with the issue number and an expiry date (default 14 days), and opens an un-quarantine PR once the date passes or the test is stable again. Off unless the repo's config enables it; never more than a configured number of open quarantine PRs.
+- Acceptance: tests with forge-core's fake HTTP client for open, skip when disabled, the open-PR cap, and expiry leading to an un-quarantine PR.
