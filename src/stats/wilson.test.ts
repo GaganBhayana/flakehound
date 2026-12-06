@@ -19,6 +19,13 @@ describe('zForConfidence', () => {
     for (const [confidence, z] of known) close(zForConfidence(confidence), z, 1e-6, String(confidence));
   });
 
+  it('keeps its precision for confidence close to 1', () => {
+    // References from Python's statistics.NormalDist (AS241) at the exact tail (1 - confidence) / 2
+    // of these doubles; going through 1 - α/2 gave 7.1304946 and 8.0414.
+    close(zForConfidence(1 - 1e-12), 7.1305098929, 1e-6);
+    close(zForConfidence(1 - 1e-15), 8.0269570180, 1e-6);
+  });
+
   it('rejects confidence outside (0, 1)', () => {
     for (const confidence of [0, 1, -0.5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(() => zForConfidence(confidence), RangeError, String(confidence));

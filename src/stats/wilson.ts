@@ -45,7 +45,8 @@ export function zForConfidence(confidence: number): number {
   if (!(confidence > 0 && confidence < 1)) {
     throw new RangeError(`confidence must be between 0 and 1 exclusive, got ${confidence}`);
   }
-  return normalQuantile(1 - (1 - confidence) / 2);
+  // From the lower tail: going through 1 - α/2 would round away the low bits of α near 1.
+  return -normalQuantile((1 - confidence) / 2);
 }
 
 /**
