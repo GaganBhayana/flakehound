@@ -26,7 +26,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests for valid and invalid payloads.
 
 ### FH-004 Wilson score interval
-- Status: todo
+- Status: review
 - Size: S
 - Depends on: none
 - Goal: `src/stats/wilson.ts` computes the Wilson interval for a failure proportion at a given confidence.
