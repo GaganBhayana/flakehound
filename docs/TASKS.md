@@ -83,7 +83,7 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Size: M
 - Depends on: FH-003
 - Goal: `action.yml` (Node 22 action) and `src/action/upload.ts` that globs JUnit files (default `**/junit*.xml`, `**/TEST-*.xml`, configurable), reads run metadata from the standard `GITHUB_*` environment variables, checks the payload with `parseUpload`, and posts it to the ingest URL with the job's OIDC token. Caps the number of files and total bytes, skips symlinks and paths outside the workspace, and never fails the user's job on an upload error unless `fail-on-error: true`.
-- Acceptance: tests that run the entry with a fake environment, a temp workspace and a fake `fetch`: files found, caps applied, a symlink skipped, upload error tolerated and reported; `docs/` has a workflow example.
+- Acceptance: tests that run the entry with a fake environment, a temp workspace and a fake `fetch`: files found, caps applied, a symlink skipped, upload error tolerated and reported, and a missing OIDC token (the workflow lacks `permissions: id-token: write`) reported with that hint; `docs/` has a workflow example that sets the permission.
 
 ### FH-012 Ingest API with per-installation auth
 - Status: todo
