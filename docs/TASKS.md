@@ -33,7 +33,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests against known values (for example 5 failures in 100 at 95%), edge cases n=0 and p=0 or 1.
 
 ### FH-005 Flaky detection
-- Status: review (PR #6)
+- Status: done (PR #6)
 - Size: M
 - Depends on: FH-003, FH-004
 - Goal: `src/stats/detect.ts` labels each test `stable|flaky|broken|insufficient-data` from observations: same-SHA pass and fail means flaky; otherwise use flip rate and the Wilson lower bound with configurable thresholds and minimum runs.
