@@ -156,6 +156,38 @@ describe('detectFlaky', () => {
     assert.notEqual(verdict.label, 'flaky');
   });
 
+  /** Ten runs of one matrix: each run's Linux and Windows jobs on one SHA, in the given start order. */
+  function matrix(linux: string, windows: string, windowsFirst: boolean): Observation[] {
+    const observations: Observation[] = [];
+    for (let i = 0; i < linux.length; i++) {
+      const sha = i.toString(16).padStart(40, '0');
+      const jobs = [history(linux[i] as string, { os: 'linux', sha, runId: 100 + i }, 2 * i), history(windows[i] as string, { os: 'windows', sha, runId: 100 + i }, 2 * i)];
+      // Same run, so only the start time orders the two jobs.
+      const [first, second] = windowsFirst ? [jobs[1], jobs[0]] : jobs;
+      observations.push(...(first as Observation[]), ...(second as Observation[]).map((o) => ({ ...o, meta: { ...o.meta, startedAt: new Date(Date.parse(o.meta.startedAt) + 1000).toISOString() } })));
+    }
+    return observations;
+  }
+
+  it('labels a test that always fails on Windows broken whichever matrix job started last', () => {
+    for (const windowsFirst of [false, true]) {
+      const verdict = only(matrix('PPPPPPPPPP', 'FFFFFFFFFF', windowsFirst));
+      assert.deepEqual([verdict.label, verdict.reason], ['broken', 'failing'], `windowsFirst=${windowsFirst}`);
+    }
+  });
+
+  it('keeps a test broken when it was fixed on Linux but still fails on Windows', () => {
+    for (const windowsFirst of [false, true]) {
+      const verdict = only(matrix('FFFFFFPPPP', 'FFFFFFFFFF', windowsFirst));
+      assert.deepEqual([verdict.label, verdict.reason], ['broken', 'failing'], `windowsFirst=${windowsFirst}`);
+    }
+  });
+
+  it('labels a test recovered once its latest attempt passed in every environment', () => {
+    const verdict = only(matrix('FFFFFFPPPP', 'FFFFFFFPPP', true));
+    assert.deepEqual([verdict.label, verdict.reason], ['stable', 'recovered']);
+  });
+
   it('does not count interleaved branches as flips', () => {
     // A PR branch where the test fails, run between main runs where it passes.
     const observations: Observation[] = [];

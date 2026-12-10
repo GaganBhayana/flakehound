@@ -8,10 +8,11 @@ export type FlakeLabel = 'stable' | 'flaky' | 'broken' | 'insufficient-data';
  * Why a test got its label:
  * - `same-sha`: it passed and failed on one commit in one environment (flaky);
  * - `flip-rate`: it switches between pass and fail significantly often (flaky);
- * - `failing`: it fails significantly often, did not flip much and its latest run failed (broken);
+ * - `failing`: it fails significantly often, did not flip much and its latest attempt in at least one
+ *   environment failed (broken);
  * - `no-failures`: it never failed (stable);
  * - `rare-failures`: its failures are too few to be significant (stable);
- * - `recovered`: it failed often enough but its latest run passed (stable);
+ * - `recovered`: it failed often enough but its latest attempt in every environment passed (stable);
  * - `too-few-runs`: fewer than `minRuns` attempts that were not skipped.
  */
 export type FlakeReason = 'same-sha' | 'flip-rate' | 'failing' | 'no-failures' | 'rare-failures' | 'recovered' | 'too-few-runs';
@@ -81,9 +82,10 @@ interface Tally {
   skipped: number;
   flips: number;
   transitions: number;
-  lastFailed: boolean;
   /** Last outcome per branch and environment: true when it failed. */
   readonly sequences: Map<string, boolean>;
+  /** Last outcome per environment on any branch: true when it failed. */
+  readonly latestByEnvironment: Map<string, boolean>;
   /** Outcomes per commit and environment: bit 1 passed, bit 2 failed. */
   readonly shas: Map<string, { sha: string; seen: number; order: number }>;
 }
@@ -122,7 +124,6 @@ function addAttempts(tally: Tally, sequence: string, failed: boolean, count: num
   tally.sequences.set(sequence, failed);
   tally.runs += count;
   if (failed) tally.failures += count;
-  tally.lastFailed = failed;
 }
 
 function record(tallies: Map<string, Tally>, observation: Observation, order: number): void {
@@ -130,7 +131,7 @@ function record(tallies: Map<string, Tally>, observation: Observation, order: nu
   const key = `${meta.repo}\u0000${result.id}`;
   let tally = tallies.get(key);
   if (!tally) {
-    tally = { repo: meta.repo, latest: observation, firstSeen: meta.startedAt, runs: 0, failures: 0, skipped: 0, flips: 0, transitions: 0, lastFailed: false, sequences: new Map(), shas: new Map() };
+    tally = { repo: meta.repo, latest: observation, firstSeen: meta.startedAt, runs: 0, failures: 0, skipped: 0, flips: 0, transitions: 0, sequences: new Map(), latestByEnvironment: new Map(), shas: new Map() };
     tallies.set(key, tally);
   }
   tally.latest = observation;
@@ -149,6 +150,7 @@ function record(tallies: Map<string, Tally>, observation: Observation, order: nu
     seen |= 2;
   }
   addAttempts(tally, sequence, failed, 1);
+  tally.latestByEnvironment.set(environment, failed);
 
   const shaKey = `${meta.sha}\u0000${environment}`;
   const entry = tally.shas.get(shaKey);
@@ -175,7 +177,9 @@ function classify(tally: Tally, mixed: number, failureLower: number, flipLower: 
   if (tally.failures === 0) return ['stable', 'no-failures'];
   if (flipLower >= options.minFlipRate) return ['flaky', 'flip-rate'];
   if (failureLower < options.minFailureRate) return ['stable', 'rare-failures'];
-  return tally.lastFailed ? ['broken', 'failing'] : ['stable', 'recovered'];
+  // Per environment, so the order in which a run's matrix jobs started does not decide the label.
+  const stillFailing = [...tally.latestByEnvironment.values()].some(Boolean);
+  return stillFailing ? ['broken', 'failing'] : ['stable', 'recovered'];
 }
 
 function verdict(tally: Tally, options: Required<DetectOptions>): TestVerdict {
@@ -218,8 +222,10 @@ function verdict(tally: Tally, options: Required<DetectOptions>): TestVerdict {
  * (a rerun, or a retry inside the job as Surefire records it) is flaky whatever the sample
  * size. Otherwise, with at least `minRuns` attempts, it is flaky when the Wilson lower bound
  * of its flip rate reaches `minFlipRate`, and broken when the Wilson lower bound of its
- * failure rate reaches `minFailureRate` and its latest attempt failed. Flips are counted
- * between consecutive attempts on one branch and environment, so a failing PR branch run
+ * failure rate reaches `minFailureRate` and its latest attempt in at least one workflow, job
+ * and runner OS failed, so a test fixed on Linux but still failing on Windows stays broken
+ * whichever matrix job started last. Flips are counted between consecutive attempts on one
+ * branch and environment, so a failing PR branch run
  * between passing `main` runs, or a test that only fails on Windows, is not called flaky.
  * Matrix dimensions that `RunMeta` does not record (such as a Node version) share one
  * environment. Skipped results are counted but not judged.
