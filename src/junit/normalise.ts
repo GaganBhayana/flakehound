@@ -179,8 +179,11 @@ export function parseDuration(time: string | undefined): number {
 const ABSOLUTE = /^(?:\/|[A-Za-z]:)/;
 const DRIVE = /^[A-Za-z]:/;
 
-/** Validates `rootDir` and returns it with forward slashes and no trailing slash. */
-function checkRootDir(rootDir: string | undefined): string | undefined {
+/**
+ * Validates `rootDir` and returns it with forward slashes and no trailing slash.
+ * Throws a `RangeError` when it is not an absolute path below the filesystem root.
+ */
+export function checkRootDir(rootDir: string | undefined): string | undefined {
   if (rootDir === undefined) return undefined;
   const value = slashes(rootDir.trim()).replace(/\/+$/, '');
   if (!ABSOLUTE.test(value) || value === '' || /^[A-Za-z]:$/.test(value)) {
@@ -194,7 +197,7 @@ function checkRootDir(rootDir: string | undefined): string | undefined {
  * segments, `rootDir` removed from absolute paths. Returns undefined when the path is empty,
  * still absolute, or has a `..` segment.
  */
-function repoPath(path: string | undefined, rootDir: string | undefined): string | undefined {
+export function repoPath(path: string | undefined, rootDir: string | undefined): string | undefined {
   if (path === undefined) return undefined;
   let value = slashes(path.trim());
   if (rootDir !== undefined && ABSOLUTE.test(value)) {
