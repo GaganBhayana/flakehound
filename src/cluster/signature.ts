@@ -48,9 +48,11 @@ export function failureSignature(failure: Pick<TestResult, 'message' | 'stack'>,
   const lines = rawLines.map((line) => line.trim());
   const parsed = lines.map(parseFrame);
   const traceback = stack.includes(TRACEBACK);
+  // Python prints the outermost call first, in tracebacks and in pytest's long and short formats.
+  const outermostFirst = traceback || parsed.some((frame) => frame?.path?.endsWith('.py') === true);
 
   const frames: string[] = [];
-  const ordered = traceback ? parsed.toReversed() : parsed;
+  const ordered = outermostFirst ? parsed.toReversed() : parsed;
   for (const frame of ordered) {
     if (frames.length >= maxFrames) break;
     const shown = frame === undefined ? undefined : showFrame(frame, rootDir);
@@ -58,7 +60,7 @@ export function failureSignature(failure: Pick<TestResult, 'message' | 'stack'>,
   }
 
   const own = (failure.message ?? '').slice(0, MAX_MESSAGE_LENGTH).trim();
-  const text = own !== '' && !GENERIC_MESSAGES.has(own.toLowerCase()) ? own : ((traceback ? tracebackMessage(rawLines) : stackMessage(lines, parsed)) ?? own);
+  const text = own !== '' && !GENERIC_MESSAGES.has(own.toLowerCase()) ? own : ((traceback ? tracebackMessage(rawLines) : stackMessage(rawLines, lines, parsed)) ?? own);
   const message = cut(normaliseFailureText(text, rootDir), MAX_SIGNATURE_MESSAGE_LENGTH);
   const key = createHash('sha256').update(JSON.stringify([message, frames])).digest('hex').slice(0, 16);
   return { key, message, frames };
@@ -70,6 +72,7 @@ export function failureSignature(failure: Pick<TestResult, 'message' | 'stack'>,
  * object hashes and long mixed hex ids, and `<n>` for other numbers not glued to a word
  * (`TS2345` and `test_2` stay). The checkout path (`rootDir`, if given, and runner checkout
  * paths) is removed and whitespace collapsed. Runs in linear time on any input.
+ * Throws a `RangeError` when `rootDir` is not an absolute path below the filesystem root.
  */
 export function normaliseFailureText(text: string, rootDir?: string): string {
   let value = text;
@@ -105,7 +108,8 @@ const TEXT_RULES: readonly (readonly [RegExp, string])[] = [
   [/\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w:])/g, '<time>'],
   [/\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?![\w:])/g, '<time>'],
   [/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])/g, '<ip>'],
-  [/\[[0-9a-f]*:[0-9a-f:.]*\]/gi, '<ip>'],
+  // At least two colons, as every IPv6 address has, so Python slices such as `[a:b]` stay; zone ids allowed.
+  [/\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*(?:%[\w.-]+)?\]/gi, '<ip>'],
   [/(?<=localhost|<ip>):\d{1,5}\b/gi, ':<port>'],
   [/(?<=\bport[ =:] ?)\d{1,5}\b/gi, '<port>'],
   [/\b0x[0-9a-f]+\b/gi, '<hex>'],
@@ -136,7 +140,8 @@ const VENDOR_SEGMENTS = new Set([
   '.bundle',
   'gems',
 ]);
-const VENDOR_JAVA = /^(?:java|javax|jdk|sun|com\.sun|kotlin|kotlinx|scala|junit|org\.junit|org\.opentest4j|org\.testng|org\.apache\.maven|org\.gradle|org\.mockito|org\.assertj|org\.hamcrest|org\.springframework)\./;
+const VENDOR_JAVA =
+  /^(?:java|javax|jdk|sun|com\.sun|kotlin|kotlinx|scala|groovy|junit|org\.junit|org\.opentest4j|org\.testng|org\.apache\.maven|org\.gradle|worker\.org\.gradle|org\.mockito|org\.assertj|org\.hamcrest|org\.springframework|org\.spockframework|org\.codehaus\.groovy|io\.kotest|net\.bytebuddy)\./;
 
 /** A stack frame as written, before paths are checked. */
 interface RawFrame {
@@ -267,17 +272,37 @@ function runnerRelative(path: string): string {
 }
 
 const TRACEBACK = 'Traceback (most recent call last)';
-const NOISE = ['=== ', '--- ', TRACEBACK];
+/** testify's call-site label; its value is a `file:line` list, never the failure. */
+const TESTIFY_TRACE = 'Error Trace:';
+const NOISE = ['=== ', '--- ', TRACEBACK, TESTIFY_TRACE];
+/** A testify continuation line: indent, a tab, spaces where a label would be, another tab. */
+const TESTIFY_CONTINUATION = /^\s*\t +\t/;
+/** Continuation lines of a testify `Error:` value read into the message (the message is cut anyway). */
+const MAX_TESTIFY_LINES = 20;
 
-/** The first line of a stack that says what went wrong, skipping frames, Go's `=== RUN`/`--- FAIL` lines and Python's traceback header. */
-function stackMessage(lines: readonly string[], frames: readonly (RawFrame | undefined)[]): string | undefined {
+/**
+ * The first line of a stack that says what went wrong, skipping frames, Go's `=== RUN`/`--- FAIL`
+ * lines, testify's `Error Trace:` and Python's traceback header. A testify `Error:` value keeps
+ * its continuation lines (`expected: …`, `actual  : …`, a wrapped error), so two different
+ * assertions in one file don't read the same.
+ */
+function stackMessage(rawLines: readonly string[], lines: readonly string[], frames: readonly (RawFrame | undefined)[]): string | undefined {
+  const testify = lines.some((line) => line.startsWith(TESTIFY_TRACE));
   for (const [i, line] of lines.entries()) {
     const frame = frames[i];
     if (frame !== undefined) {
       if (frame.text !== undefined) return frame.text;
       continue;
     }
-    if (line !== '' && !NOISE.some((prefix) => line.startsWith(prefix))) return line;
+    if (line === '' || NOISE.some((prefix) => line.startsWith(prefix))) continue;
+    if (!testify || !line.startsWith('Error:')) return line;
+    const value = [line];
+    for (let next = i + 1; next < rawLines.length && value.length <= MAX_TESTIFY_LINES; next++) {
+      const raw = rawLines[next] ?? '';
+      if (!TESTIFY_CONTINUATION.test(raw)) break;
+      value.push(raw.trim());
+    }
+    return value.join(' ');
   }
   return undefined;
 }

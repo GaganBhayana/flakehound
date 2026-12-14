@@ -37,6 +37,8 @@ test('normaliseFailureText replaces run-specific values with placeholders', () =
     ['cannot read /home/runner/work/widgets/widgets/src/a.ts', 'cannot read src/a.ts'],
     [String.raw`cannot read D:\a\widgets\widgets\src\a.ts`, String.raw`cannot read src\a.ts`],
     ['TS2345 in test_2 with utf8 and e2e', 'TS2345 in test_2 with utf8 and e2e'],
+    ['assert items[a:b] == items[c:d] and s[:2]', 'assert items[a:b] == items[c:d] and s[:<n>]'],
+    ['dial [fe80::1%eth0]:443 failed', 'dial <ip>:<port> failed'],
     ['  many\n\n  lines\t here ', 'many lines here'],
   ];
   for (const [input, expected] of cases) assert.equal(normaliseFailureText(input), expected, input);
@@ -90,6 +92,30 @@ test('two runs of the same pytest, JVM and Go failure share a signature', () => 
   assert.deepEqual(go(73).frames, ['cache_test.go']);
 });
 
+test('Go testify failures are told apart by the Error value, not the Error Trace line', () => {
+  const testify = (line: number, error: readonly string[]) =>
+    sig(
+      'Failed',
+      [
+        '=== RUN   TestCache',
+        `    cache_test.go:${line}: `,
+        `        \tError Trace:\t/home/runner/work/w/w/cache_test.go:${line}`,
+        `        \t            \t/home/runner/work/w/w/helpers_test.go:${line + 100}`,
+        `        \tError:      \t${error[0]}`,
+        ...error.slice(1).map((text) => `        \t            \t${text}`),
+        '        \tTest:       \tTestCache',
+        '        \tMessages:   \tcache hit',
+        '--- FAIL: TestCache (0.00s)',
+      ].join('\n'),
+    );
+  const equal = testify(12, ['Not equal: ', 'expected: "a"', 'actual  : "b"']);
+  const noError = testify(30, ['Received unexpected error:', 'open config.yaml: no such file or directory']);
+  assert.equal(equal.message, 'Error: Not equal: expected: "a" actual : "b"');
+  assert.equal(noError.message, 'Error: Received unexpected error: open config.yaml: no such file or directory');
+  assert.notEqual(equal.key, noError.key);
+  assert.equal(equal.key, testify(14, ['Not equal: ', 'expected: "a"', 'actual  : "b"']).key, 'a moved line keeps the signature');
+});
+
 test('different failures get different signatures', () => {
   const base = sig('Error: timeout', '    at wait (src/a.test.ts:3:4)');
   assert.notEqual(base.key, sig('Error: not found', '    at wait (src/a.test.ts:3:4)').key, 'other message');
@@ -139,6 +165,49 @@ test('Python tracebacks are read innermost first', () => {
   const s = failureSignature({ stack });
   assert.deepEqual(s.frames, ['app/client.py in get', 'tests/test_api.py in test_get']);
   assert.equal(s.message, 'requests.exceptions.ReadTimeout: read timed out. (read timeout=<n>)');
+});
+
+test('pytest long and short tracebacks are read innermost first', () => {
+  const short = [
+    'tests/test_cfg.py:5: in test_load',
+    '    load_config("x")',
+    'app/config.py:12: in load_config',
+    '    return parse(read(name))',
+    'app/io.py:3: in read',
+    '    raise KeyError(name)',
+    "E   KeyError: 'x'",
+  ].join('\n');
+  assert.deepEqual(failureSignature({ message: "KeyError: 'x'", stack: short }, { maxFrames: 2 }).frames, ['app/io.py in read', 'app/config.py in load_config']);
+  const long = [
+    'def test_load():',
+    '>       load_config("x")',
+    '',
+    'tests/test_cfg.py:5: ',
+    '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _',
+    '',
+    '    def read(name):',
+    '>       raise KeyError(name)',
+    "E       KeyError: 'x'",
+    '',
+    'app/io.py:3: KeyError',
+  ].join('\n');
+  assert.deepEqual(failureSignature({ message: "KeyError: 'x'", stack: long }).frames, ['app/io.py', 'tests/test_cfg.py']);
+});
+
+test('Gradle and JVM test-framework frames are skipped', () => {
+  const stack = [
+    'java.lang.AssertionError: boom',
+    '\tat org.junit.Assert.fail(Assert.java:89)',
+    '\tat com.acme.WidgetTest.loads(WidgetTest.java:21)',
+    '\tat java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)',
+    '\tat org.spockframework.runtime.model.MethodInfo.invoke(MethodInfo.java:156)',
+    '\tat io.kotest.engine.test.TestInvocationInterceptor.intercept(TestInvocationInterceptor.kt:40)',
+    '\tat org.codehaus.groovy.reflection.CachedMethod.invoke(CachedMethod.java:107)',
+    '\tat jdk.proxy1/jdk.proxy1.$Proxy2.stop(Unknown Source)',
+    '\tat worker.org.gradle.process.internal.worker.GradleWorkerMain.run(GradleWorkerMain.java:69)',
+    '\tat worker.org.gradle.process.internal.worker.GradleWorkerMain.main(GradleWorkerMain.java:74)',
+  ].join('\n');
+  assert.deepEqual(sig('boom', stack).frames, ['WidgetTest.java in com.acme.WidgetTest.loads']);
 });
 
 test('Ruby, Vitest and rootDir frames', () => {
@@ -211,6 +280,10 @@ test('hostile input stays fast', () => {
     '2026-12-14T'.repeat(n / 11),
     'localhost:'.repeat(n / 10),
     'port '.repeat(n / 5),
+    '[::%'.repeat(n / 4),
+    '[a:b:'.repeat(n / 5),
+    '[' + ':'.repeat(n - 1),
+    '\tError Trace:\t' + '\n\t \tError:\t'.repeat(n / 10),
   ];
   for (const input of inputs) {
     const lines = Array.from({ length: 4 }, () => input).join('\n');
