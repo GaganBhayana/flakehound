@@ -40,7 +40,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: table tests covering reruns on one SHA, a consistently failing test (broken, not flaky), and low samples.
 
 ### FH-006 Failure signature normaliser
-- Status: review (PR #7)
+- Status: done (PR #7)
 - Size: S
 - Depends on: FH-002
 - Goal: `src/cluster/signature.ts` normalises messages and top stack frames: replaces numbers, hex ids, UUIDs, temp paths, timestamps and ports with placeholders; keeps the first N in-repo frames.
