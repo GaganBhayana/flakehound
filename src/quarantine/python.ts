@@ -1,6 +1,5 @@
 import {
   checkTarget,
-  lineAt,
   lineBreakAt,
   MAX_SOURCE_LENGTH,
   nextLineStart,
@@ -21,6 +20,10 @@ interface PyLine {
   readonly first: number;
   /** Indent width, tabs to the next multiple of 8 as Python counts them. */
   readonly width: number;
+  /** 1-based line number of `start`. */
+  readonly line: number;
+  /** Offset just after the last physical line of the logical line (brackets, continuations and strings included). */
+  readonly end: number;
 }
 
 /** A `def test…` at module level or in test classes only (pytest collects nothing else). */
@@ -36,7 +39,8 @@ interface PyTest {
 }
 
 const DEF = /^(?:async[ \t]+)?def[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]*[([]/u;
-const CLASS = /^class[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]*(\([^)]*\))?/u;
+const CLASS = /^class[ \t]+([\p{L}_][\p{L}\p{N}_]*)/u;
+const CLASS_BASES = /^class[ \t]+[\p{L}_][\p{L}\p{N}_]*[ \t]*\(([^)]*)\)/u;
 const SKIP_DECORATOR = /^@[ \t]*(?:[\p{L}_][\p{L}\p{N}_]*[ \t]*\.[ \t]*)*skip(?:if|If|Unless)?(?![\p{L}\p{N}_])/u;
 const NOTE_DECORATOR = /^[ \t]*@pytest\.mark\.skip\(reason="flakehound: quarantined until \d{4}-\d{2}-\d{2}(?: \(#[1-9]\d*\))?"\)[ \t]*\r?$/;
 const IMPORT = /^import[ \t]+([^#\r\n;]*)/;
@@ -47,8 +51,10 @@ const IMPORT = /^import[ \t]+([^#\r\n;]*)/;
  * at the def's indent, with the file's line break). Finds `def` and `async def` functions at
  * module level and methods of `Test…` (or `…TestCase`) classes, nested classes included.
  * `name` is the function name, optionally with its classes (`TestDb::test_connect`), a file
- * part (`tests/test_db.py::…`) or parameters (`test_x[1]` edits `test_x`). A file that does not
- * `import pytest` at module level is `unsupported`; a test already skipped with a decorator
+ * part (`tests/test_db.py::…`) or parameters (`test_x[1]` edits `test_x`). With a file part the
+ * name is a full pytest node id, so `tests/test_db.py::test_x` means the module-level function.
+ * A file that does not `import pytest` at module level before the test is `unsupported`, since
+ * the decorator would fail with a `NameError`; a test already skipped with a decorator
  * (`pytest.mark.skip`, `skipif`, `unittest.skip` …) is `already_skipped`.
  * {@link unquarantinePytestTest} reverts the edit byte for byte. Throws a `RangeError` for an
  * invalid target or mark.
@@ -62,8 +68,8 @@ export function quarantinePytestTest(source: string, target: EditTarget, mark: Q
   const texts = test.decorators.map((decorator) => lineText(source, decorator.first));
   if (texts.some((text) => NOTE_DECORATOR.test(text))) return fail('already_quarantined', test, 'is already quarantined');
   if (texts.some((text) => SKIP_DECORATOR.test(text))) return fail('already_skipped', test, 'is already skipped');
-  if (!importsPytest(source, lines)) {
-    return fail('unsupported', test, 'is in a file that does not `import pytest`; add it to the quarantine list instead');
+  if (!importsPytest(source, lines, test.start)) {
+    return fail('unsupported', test, 'is in a file that does not `import pytest` before it; add it to the quarantine list instead');
   }
   const indent = source.slice(test.start, firstOf(source, test.start));
   const decorator = `${indent}@pytest.mark.skip(reason="${note}")${lineBreakAt(source, test.start)}`;
@@ -96,26 +102,31 @@ function findTarget(
     return { ok: false, code: 'unsupported', message: `source is longer than ${MAX_SOURCE_LENGTH} characters` };
   }
   const path = targetPath(target.name);
-  const lines = logicalLines(source, pyMask(source));
-  const tests = findPytestTests(source, lines).filter(
+  const mask = pyMask(source);
+  const lines = logicalLines(source, mask);
+  const tests = findPytestTests(source, mask, lines).filter(
     (test) => test.name === path.name && (path.classes === undefined || test.classes.join('::') === path.classes.join('::')),
   );
   const picked = pickMatch(tests, target, 'test');
   return picked.ok ? { ok: true, test: picked.match, lines } : picked;
 }
 
-/** Splits `file.py::TestA::test_x[1]` into the function name and, when given, its classes. */
+/**
+ * Splits `file.py::TestA::test_x[1]` into the function name and, when given, its classes. A
+ * file part makes it a full node id, so the classes are exactly the parts between (maybe none).
+ */
 function targetPath(name: string): { readonly name: string; readonly classes?: readonly string[] } {
   const bracket = name.indexOf('[');
   const bare = bracket > 0 && name.endsWith(']') ? name.slice(0, bracket) : name;
   const parts = bare.split('::');
-  if (parts.length > 1 && /\.py$/.test(parts[0] ?? '')) parts.shift();
+  const nodeId = parts.length > 1 && /\.py$/.test(parts[0] ?? '');
+  if (nodeId) parts.shift();
   const fn = parts.pop() ?? '';
-  return parts.length === 0 ? { name: fn } : { name: fn, classes: parts };
+  return nodeId || parts.length > 0 ? { name: fn, classes: parts } : { name: fn };
 }
 
 /** Lists the test functions pytest would collect by default, with their classes and decorators. */
-function findPytestTests(source: string, lines: readonly PyLine[]): PyTest[] {
+function findPytestTests(source: string, mask: Uint8Array, lines: readonly PyLine[]): PyTest[] {
   const scope: { readonly width: number; readonly name?: string }[] = [];
   const tests: PyTest[] = [];
   lines.forEach((line, index) => {
@@ -127,51 +138,65 @@ function findPytestTests(source: string, lines: readonly PyLine[]): PyTest[] {
       const name = def[1] ?? '';
       if (name.startsWith('test') && scope.every((entry) => entry.name !== undefined)) {
         const classes = scope.map((entry) => entry.name ?? '');
-        tests.push({ name, classes, line: lineAt(source, line.first), start: line.start, decorators: decoratorsAbove(source, lines, index) });
+        tests.push({ name, classes, line: line.line, start: line.start, decorators: decoratorsAbove(source, lines, index) });
       }
       scope.push({ width: line.width });
     } else if (cls !== null) {
       const name = cls[1] ?? '';
       // A class pytest does not collect hides its methods, like a function does.
-      const collected = name.startsWith('Test') || /TestCase\b/.test(cls[2] ?? '');
+      const collected = name.startsWith('Test') || /TestCase\b/.test(classBases(source, mask, line));
       scope.push(collected ? { width: line.width, name } : { width: line.width });
     }
   });
   return tests;
 }
 
-/** The decorator lines right above the logical line at `index`, at the same indent. */
-function decoratorsAbove(source: string, lines: readonly PyLine[], index: number): PyLine[] {
-  const decorators: PyLine[] = [];
-  const width = lines[index]?.width;
-  for (let i = index - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (line === undefined || line.width !== width || source[line.first] !== '@') break;
-    decorators.unshift(line);
-  }
-  return decorators;
+/**
+ * The base list of a class header, read across all its physical lines (Black wraps long ones)
+ * with strings and comments blanked, or `''` when it has none.
+ */
+function classBases(source: string, mask: Uint8Array, line: PyLine): string {
+  let code = '';
+  for (let i = line.first; i < line.end; i++) code += mask[i] === 1 ? ' ' : source[i];
+  return CLASS_BASES.exec(code)?.[1] ?? '';
 }
 
-/** True when a module-level `import` binds the name `pytest` (`import pytest`, `import os, pytest`). */
-function importsPytest(source: string, lines: readonly PyLine[]): boolean {
+/** The decorator lines right above the logical line at `index`, at the same indent. */
+function decoratorsAbove(source: string, lines: readonly PyLine[], index: number): PyLine[] {
+  const width = lines[index]?.width;
+  let first = index;
+  while (first > 0 && lines[first - 1]?.width === width && source[lines[first - 1]?.first ?? 0] === '@') first--;
+  return lines.slice(first, index);
+}
+
+/**
+ * True when a module-level `import` before offset `before` binds the name `pytest`
+ * (`import pytest`, `import os, pytest`). A later import would come too late for a decorator.
+ */
+function importsPytest(source: string, lines: readonly PyLine[], before: number): boolean {
   return lines.some((line) => {
-    if (line.width !== 0) return false;
+    if (line.width !== 0 || line.start >= before) return false;
     const names = IMPORT.exec(lineText(source, line.first))?.[1];
     return names !== undefined && names.split(',').some((part) => part.trim() === 'pytest');
   });
 }
 
-/** Splits the source into logical lines, skipping blank lines, comments and continuations. */
+/** Splits the source into numbered logical lines that span brackets, continuations and strings, skipping blank and comment lines. */
 function logicalLines(source: string, mask: Uint8Array): PyLine[] {
-  const lines: PyLine[] = [];
+  const lines: { start: number; first: number; width: number; line: number; end: number }[] = [];
   let depth = 0;
   let continued = false;
+  let number = 0;
   for (let pos = source.startsWith('\uFEFF') ? 1 : 0; pos < source.length; ) {
     const end = nextLineStart(source, pos);
     const first = firstOf(source, pos);
     const inString = pos > 0 && mask[pos - 1] === 1;
     const blank = first >= end || source[first] === '\n' || source[first] === '\r' || source[first] === '#';
-    if (depth === 0 && !continued && !inString && !blank) lines.push({ start: pos, first, width: indentWidth(source.slice(pos, first)) });
+    const joined = depth > 0 || continued || inString;
+    const previous = lines.at(-1);
+    number++;
+    if (!joined && !blank) lines.push({ start: pos, first, width: indentWidth(source.slice(pos, first)), line: number, end });
+    else if (joined && previous !== undefined) previous.end = end;
     let last = -1;
     for (let i = pos; i < end; i++) {
       if (mask[i] === 1) continue;

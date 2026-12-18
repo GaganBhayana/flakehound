@@ -76,6 +76,48 @@ describe('quarantinePytestTest', () => {
     for (const source of cases) assert.equal(code(quarantinePytestTest(source, { name: 'test_a' }, MARK)), 'unsupported', source);
   });
 
+  it('refuses a test above the import, where the decorator would raise NameError', () => {
+    const source = 'def test_a():\n    pass\n\nimport pytest\n\nclass TestB:\n    def test_b(self):\n        pass\n';
+    const refused = quarantinePytestTest(source, { name: 'test_a' }, MARK);
+    assert.equal(code(refused), 'unsupported');
+    assert.match(!refused.ok ? refused.message : '', /import pytest` before it/);
+    assert.equal(quarantinePytestTest(source, { name: 'TestB::test_b' }, MARK).ok, true);
+  });
+
+  it('reads a node id with a file part as the full path, so no classes means module level', () => {
+    const source = 'import pytest\n\ndef test_create():\n    pass\n\nclass TestUser:\n    def test_create(self):\n        pass\n';
+    for (const name of ['test_users.py::test_create', 'tests/test_users.py::test_create[1]']) {
+      const result = quarantinePytestTest(source, { name }, MARK);
+      assert.equal(result.ok && result.line, 3, name);
+    }
+    const method = quarantinePytestTest(source, { name: 'tests/test_users.py::TestUser::test_create' }, MARK);
+    assert.equal(method.ok && method.line, 7);
+    assert.equal(code(quarantinePytestTest(source, { name: 'test_create' }, MARK)), 'ambiguous');
+    assert.equal(code(quarantinePytestTest(source, { name: 'test_users.py::TestOther::test_create' }, MARK)), 'not_found');
+  });
+
+  it('reads TestCase bases wrapped over several lines, ignoring strings and comments', () => {
+    const wrapped = 'import pytest\nimport unittest\n\nclass DbCase(\n    unittest.TestCase,  # base\n):\n    def test_a(self):\n        pass\n';
+    const quarantined = text(quarantinePytestTest(wrapped, { name: 'DbCase::test_a' }, MARK));
+    assert.equal(text(unquarantinePytestTest(quarantined, { name: 'DbCase::test_a' })), wrapped);
+    const notCase = 'import pytest\n\nclass Helper(\n    object,  # not a TestCase\n    doc="TestCase",\n):\n    def test_a(self):\n        pass\n';
+    assert.equal(code(quarantinePytestTest(notCase, { name: 'test_a' }, MARK)), 'not_found');
+  });
+
+  it('stays linear on large files', () => {
+    const cases = [
+      `import pytest\n${'@pytest.mark.a\n'.repeat(120_000)}def test_a():\n    pass\n`,
+      `import pytest\n${`${'@a\n'.repeat(50)}def test_b():\n    pass\n`.repeat(9_000)}`,
+    ];
+    for (const source of cases) {
+      assert.ok(source.length < 2_000_000);
+      const started = performance.now();
+      const result = quarantinePytestTest(source, { name: 'test_a' }, MARK);
+      if (result.ok) unquarantinePytestTest(result.text, { name: 'test_a' });
+      assert.ok(performance.now() - started < 2_000, `${Math.round(performance.now() - started)} ms`);
+    }
+  });
+
   it('keeps a byte order mark first and works on the last line', () => {
     const source = '\uFEFFimport pytest\ndef test_a(): pass';
     const quarantined = text(quarantinePytestTest(source, { name: 'test_a' }, { until: '2027-01-31' }));
