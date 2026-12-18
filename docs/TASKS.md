@@ -68,7 +68,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte.
 
 ### FH-009b pytest quarantine edits
-- Status: review
+- Status: review (PR #11)
 - Size: M
 - Depends on: FH-009
 - Goal: extend `src/quarantine/` with pytest: `@pytest.mark.skip(reason="flakehound: quarantined until YYYY-MM-DD (#issue)")` above `def test_…` (functions, `async def`, methods in `Test…` classes, after other decorators, at the def's indent); plus un-quarantine, and `.py` in `quarantineTest`. A file that does not import `pytest` is refused here; the list for those files is FH-009c.
