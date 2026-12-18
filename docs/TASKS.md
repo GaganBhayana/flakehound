@@ -47,7 +47,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests show two runs of the same failure map to one signature and different failures don't.
 
 ### FH-007 Clustering failures
-- Status: review (PR #8)
+- Status: done (PR #8)
 - Size: S
 - Depends on: FH-006
 - Goal: `src/cluster/group.ts` groups failures per test by signature, with counts, first/last seen and sample ids.
