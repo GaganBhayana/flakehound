@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestResult, TestStatus } from '../junit/normalise.ts';
 import type { Observation, RunMeta } from '../model.ts';
-import { DEFAULT_MAX_SAMPLES, groupFailures, type FailureCluster, type TestFailures } from './group.ts';
+import { DEFAULT_MAX_SAMPLES, groupFailures, type FailureCluster, type GroupOptions, type TestFailures } from './group.ts';
 import { failureSignature } from './signature.ts';
 
 const TEST_ID = '0123456789abcdef';
@@ -84,7 +84,7 @@ function threeModes(): Observation[] {
   ];
 }
 
-function only(observations: readonly Observation[], options = {}): TestFailures {
+function only(observations: readonly Observation[], options: GroupOptions = {}): TestFailures {
   const tests = groupFailures(observations, options);
   assert.equal(tests.length, 1);
   return tests[0] as TestFailures;
@@ -92,13 +92,21 @@ function only(observations: readonly Observation[], options = {}): TestFailures 
 
 const summary = (cluster: FailureCluster) => [cluster.message, cluster.count, cluster.firstSeen, cluster.lastSeen];
 
-/** Deterministic Fisher–Yates shuffle with a small linear congruential generator. */
+/**
+ * Deterministic Fisher–Yates shuffle driven by mulberry32, a 32-bit generator that mixes its
+ * output so nearby seeds give unrelated orders. `Math.imul` keeps every product exact.
+ */
 function shuffled<T>(items: readonly T[], seed: number): T[] {
   const copy = [...items];
-  let state = seed;
+  let state = seed >>> 0;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
   for (let i = copy.length - 1; i > 0; i--) {
-    state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
-    const j = state % (i + 1);
+    const j = Math.floor(random() * (i + 1));
     [copy[i], copy[j]] = [copy[j] as T, copy[i] as T];
   }
   return copy;
@@ -148,6 +156,11 @@ describe('groupFailures', () => {
     );
   });
 
+  it('shuffles into every order (the helper behind the next test)', () => {
+    const orders = new Set(Array.from({ length: 200 }, (_, seed) => shuffled([0, 1, 2, 3], seed).join('')));
+    assert.equal(orders.size, 24);
+  });
+
   it('gives the same output for any input order', () => {
     const observations = [
       ...threeModes(),
@@ -159,7 +172,7 @@ describe('groupFailures', () => {
     ].map((o, i) => (i < 11 ? o : { ...o, meta: { ...o.meta, startedAt: at(10), sha: 'c'.repeat(40) } }));
     const expected = groupFailures(observations);
     assert.deepEqual(groupFailures(observations.toReversed()), expected);
-    for (const seed of [1, 2, 3, 42, 2026]) assert.deepEqual(groupFailures(shuffled(observations, seed)), expected, `seed ${seed}`);
+    for (let seed = 1; seed <= 50; seed++) assert.deepEqual(groupFailures(shuffled(observations, seed)), expected, `seed ${seed}`);
   });
 
   it('keeps one signature on two tests and two repositories apart, and sorts the tests', () => {
@@ -211,6 +224,9 @@ describe('groupFailures', () => {
     const many = Array.from({ length: 9 }, (_, n) => observation(refused(n), n));
     assert.deepEqual(only(many).clusters[0]?.samples.map((s) => s.runId), [1008, 1007, 1006, 1005, 1004].slice(0, DEFAULT_MAX_SAMPLES));
     assert.deepEqual(only(many, { maxSamples: 2 }).clusters[0]?.samples.map((s) => s.runId), [1008, 1007]);
+    // The cap is on distinct jobs kept, not on failures read: the newest job twice still leaves room for the next.
+    const newestTwice = only([...many, observation(refused(8), 8)], { maxSamples: 2 }).clusters[0];
+    assert.deepEqual([newestTwice?.count, newestTwice?.samples.map((s) => s.runId)], [10, [1008, 1007]]);
     const none = only(many, { maxSamples: 0 }).clusters[0];
     assert.deepEqual([none?.count, none?.firstSeen, none?.samples], [9, at(0), []]);
   });
