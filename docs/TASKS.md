@@ -75,7 +75,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte, including CRLF, decorators, nested classes, parametrised names (`test_x[1]` maps to the function) and names that appear only in strings or comments.
 
 ### FH-010 Report renderer
-- Status: todo
+- Status: review
 - Size: S
 - Depends on: FH-007, FH-008
 - Goal: `src/report.ts` renders a Markdown summary for PR comments and a weekly report.
