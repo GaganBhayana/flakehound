@@ -39,7 +39,10 @@ export interface RankedTest {
   readonly untimedJobs: number;
   /** `failureRateLower × runs × jobDurationMs`, in minutes; the ranking key. Not rounded. */
   readonly impactMinutes: number;
-  /** Job attempts in which the test's final outcome was failed or error. */
+  /**
+   * Job attempts in which the test failed or errored and did not pass. A pass in the same job
+   * attempt (an in-job retry written as its own test case) means the job did not fail on it.
+   */
   readonly failedJobs: number;
   /** Of those, the ones with no known duration, left out of {@link wastedMinutes}. */
   readonly untimedFailedJobs: number;
@@ -64,8 +67,8 @@ export interface FlakeRanking {
   /** Flaky tests with no timed job, by repository, then test id. */
   readonly unranked: readonly UnrankedTest[];
   /**
-   * Distinct job attempts in which at least one flaky test failed. A job where two flaky tests
-   * failed is counted once, so this can be lower than the sum over tests.
+   * Distinct job attempts in which at least one flaky test failed without passing. A job where
+   * two flaky tests failed is counted once, so this can be lower than the sum over tests.
    */
   readonly failedJobs: number;
   /** Of those, the ones with no known duration, left out of {@link wastedMinutes}. */
@@ -74,8 +77,11 @@ export interface FlakeRanking {
   readonly wastedMinutes: number;
 }
 
-/** A job attempt's outcome for one test: whether the test failed in it. */
-type TestJobs = Map<string, { readonly meta: RunMeta; failed: boolean }>;
+/**
+ * A job attempt's outcome for one test: whether any of its results there passed. A job that
+ * ran the test (skips aside) without a pass is one where the test failed.
+ */
+type TestJobs = Map<string, { readonly meta: RunMeta; passed: boolean }>;
 
 /** Identifies one job attempt. JSON keeps names containing any separator apart. */
 function jobKey(meta: RunMeta): string {
@@ -136,10 +142,12 @@ function scan(observations: readonly Observation[], flaky: ReadonlyMap<string, T
     if (result.status === 'skipped' || !flaky.has(test)) continue;
     let jobs = jobsByTest.get(test);
     if (!jobs) jobsByTest.set(test, (jobs = new Map()));
-    const failed = result.status !== 'passed';
+    // A pass anywhere in the job attempt is an in-job retry that passed (gotestsum
+    // --rerun-fails writes each attempt as its own test case), so the job did not fail on it.
+    const passed = result.status === 'passed';
     const entry = jobs.get(job);
-    if (entry) entry.failed ||= failed;
-    else jobs.set(job, { meta, failed });
+    if (entry) entry.passed ||= passed;
+    else jobs.set(job, { meta, passed });
   }
   return { testTimesMs, jobsByTest };
 }
@@ -155,8 +163,9 @@ function scan(observations: readonly Observation[], flaky: ReadonlyMap<string, T
  * - Wasted time assumes every job attempt in which a flaky test failed produced no signal and
  *   has to be run again, so it costs that attempt's own duration. Each failure of a test
  *   labelled flaky counts, as the detector cannot tell a flaky failure from a real one.
- *   Retries inside a job (Surefire's `rerunFailures`) cost only the test's own time, not a
- *   job rerun, so they add to impact through `runs` but not to wasted time.
+ *   Retries inside a job (Surefire's `rerunFailures`, or a failed and a passed result of the
+ *   test in one job attempt, as gotestsum `--rerun-fails` writes them) cost only the test's
+ *   own time, not a job rerun, so they add to impact through `runs` but not to wasted time.
  * - Durations come from `options.jobDurationMs`, or else are estimated per job attempt as
  *   the sum of its results' `durationMs`, which leaves out setup time and overcounts tests
  *   that ran in parallel. A duration that is not finite, not positive or above
@@ -190,10 +199,10 @@ export function rankFlaky(verdicts: readonly TestVerdict[], observations: readon
     let failedJobs = 0;
     let untimedFailedJobs = 0;
     const jobs: TestJobs = jobsByTest.get(key) ?? new Map();
-    for (const [job, { meta, failed }] of jobs) {
+    for (const [job, { meta, passed }] of jobs) {
       const ms = durationOf(job, meta);
       if (ms !== undefined) timed.push(ms);
-      if (!failed) continue;
+      if (passed) continue;
       failedJobs += 1;
       allFailedJobs.set(job, ms);
       if (ms === undefined) untimedFailedJobs += 1;

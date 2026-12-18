@@ -136,16 +136,33 @@ describe('rankFlaky', () => {
     assert.equal(ranked.wastedMinutes, 5);
   });
 
-  it('counts a failed job once when the test appears twice in it', () => {
+  it('counts a failed job once when the test fails twice in it', () => {
     const observations = [
       observation({ id: 't', runId: 1, status: 'failed' }),
-      observation({ id: 't', runId: 1, status: 'passed' }),
+      observation({ id: 't', runId: 1, status: 'error' }),
       observation({ id: 't', runId: 1, attempt: 2, status: 'passed' }),
     ];
     const ranked = find(rank(observations), 't');
     assert.equal(ranked.failedJobs, 1);
     assert.equal(ranked.timedJobs, 2);
     assert.equal(ranked.wastedMinutes, 2000 / MINUTE); // both results of attempt 1 add to its time
+  });
+
+  it('charges no wasted time when the test passed on a retry inside the same job', () => {
+    // gotestsum --rerun-fails writes the failed attempt and the passing rerun as two test cases.
+    const history = [
+      ...runs({ t: 'PPPPPPPPPP' }),
+      observation({ id: 't', runId: 200, status: 'failed' }),
+      observation({ id: 't', runId: 200, status: 'passed' }),
+    ];
+    for (const observations of [history, history.toReversed()]) {
+      const ranked = find(rank(observations), 't');
+      assert.equal(ranked.reason, 'same-sha');
+      assert.equal(ranked.runs, 12);
+      assert.ok(ranked.impactMinutes > 0);
+      assert.deepEqual([ranked.failedJobs, ranked.untimedFailedJobs, ranked.wastedMinutes], [0, 0, 0]);
+      assert.equal(ranked.timedJobs, 11);
+    }
   });
 
   it('adds in-job retries to impact but not to wasted time', () => {
