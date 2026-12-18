@@ -9,8 +9,9 @@ export type FailureSample = Omit<RunMeta, 'repo'>;
 export interface FailureCluster extends FailureSignature {
   /** Failed or errored results with this signature. A test failing twice in one job counts twice. */
   readonly count: number;
-  /** Start time of the earliest and latest job with this failure (UTC ISO 8601). */
+  /** Start time of the earliest job with this failure (UTC ISO 8601). */
   readonly firstSeen: string;
+  /** Start time of the latest job with this failure (UTC ISO 8601); the first sample's, when there are samples. */
   readonly lastSeen: string;
   /** Up to `maxSamples` distinct jobs with this failure, latest first. */
   readonly samples: readonly FailureSample[];

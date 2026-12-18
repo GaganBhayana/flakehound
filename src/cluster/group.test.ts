@@ -154,6 +154,7 @@ describe('groupFailures', () => {
       test.clusters.map((c) => c.samples.map((s) => s.runId)),
       [[1008, 1005, 1003, 1000], [1006, 1001], [1004]],
     );
+    for (const cluster of test.clusters) assert.equal(cluster.samples[0]?.startedAt, cluster.lastSeen);
   });
 
   it('shuffles into every order (the helper behind the next test)', () => {
