@@ -1,0 +1,36 @@
+// Test data for src/quarantine: a Jest file the editors change. Never run.
+const { fetchUser } = require('../src/users');
+
+/* test('in a block comment', () => {}) */
+const pattern = /it\('in a regex', "/g;
+const note = "it('in a string', () => {})";
+
+describe('users', () => {
+  beforeEach(() => jest.useFakeTimers());
+
+  it('loads a user', async () => {
+    const user = await fetchUser(1);
+    expect(user.name).toBe('Ada');
+  });
+
+  // flakehound: quarantined until 2027-01-31 (#42)
+  it.skip('retries */ after a timeout', async () => {
+    expect(pattern.test(note)).toBe(false);
+  });
+
+  test(
+    'handles "quotes", \'apostrophes\' and \\ backslashes',
+    () => {},
+  );
+
+  it.only('is focused', () => {});
+  xit('is skipped by hand', () => {});
+  test.todo('is not written yet');
+
+  describe('cache', () => {
+    // flakehound: quarantined until 2027-01-31 (#42)
+    it.skip('loads a user', () => {
+      expect(`it('in a template', ${note})`).toContain('it');
+    });
+  });
+});

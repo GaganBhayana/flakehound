@@ -1,0 +1,42 @@
+// Test data for src/quarantine: a Go test file the editors change. Never built.
+package db
+
+import (
+	"testing"
+	"time"
+)
+
+const doc = `
+func TestInRawString(t *testing.T) {
+}
+`
+
+/*
+func TestInComment(t *testing.T) {
+}
+*/
+
+func TestConnect(t *testing.T) {
+	t.Skip("flakehound: quarantined until 2027-01-31 (#42)")
+	t.Parallel()
+	if _, err := Open("postgres://localhost"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTimeout(tb *testing.T) { // the deadline is too tight on CI
+	tb.Skip("flakehound: quarantined until 2027-01-31 (#42)")
+	time.Sleep(10 * time.Millisecond)
+}
+
+func TestSkippedByHand(t *testing.T) {
+	t.Skipf("needs %s", "docker")
+}
+
+func TestInline(t *testing.T) { t.Log("one line") }
+
+func TestUnnamed(_ *testing.T) {
+}
+
+func helper(t *testing.T) {
+}
