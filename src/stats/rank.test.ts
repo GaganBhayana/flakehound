@@ -221,6 +221,26 @@ describe('rankFlaky', () => {
     assert.deepEqual([ranking.failedJobs, ranking.untimedFailedJobs, ranking.wastedMinutes], [2, 2, 0]);
   });
 
+  it('counts an errored result as a failed job', () => {
+    const observations = [observation({ id: 't', runId: 1, status: 'error' }), observation({ id: 't', runId: 1, attempt: 2, status: 'passed' })];
+    const ranked = find(rank(observations, { jobDurationMs: byRun({ '1.1': 3 * MINUTE, '1.2': 4 * MINUTE }) }), 't');
+    assert.deepEqual([ranked.failedJobs, ranked.wastedMinutes], [1, 3]);
+  });
+
+  it('leaves jobs where the flaky test was skipped out of its job counts and median', () => {
+    const table = { '100.1': 2 * MINUTE, '101.1': 4 * MINUTE, '101.2': 4 * MINUTE, '102.1': 60 * MINUTE, '103.1': undefined };
+    const ranked = find(rank(runs({ t: 'PFSS' }), { jobDurationMs: byRun(table) }), 't');
+    assert.deepEqual([ranked.timedJobs, ranked.untimedJobs, ranked.jobDurationMs], [3, 0, 4 * MINUTE]);
+    assert.deepEqual([ranked.failedJobs, ranked.wastedMinutes], [1, 4]);
+  });
+
+  it('asks for each job attempt duration once', () => {
+    const calls: string[] = [];
+    rank(history, { jobDurationMs: (meta) => (calls.push(`${meta.runId}.${meta.attempt}`), MINUTE) });
+    assert.equal(calls.length, 18); // 12 first attempts and 6 reruns, shared by both flaky tests
+    assert.equal(new Set(calls).size, calls.length);
+  });
+
   it('lists a flaky verdict without matching observations as unranked', () => {
     const verdicts = detectFlaky(runs({ t: 'PF' }));
     const ranking = rankFlaky(verdicts, []);

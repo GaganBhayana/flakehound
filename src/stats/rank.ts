@@ -12,9 +12,10 @@ const MS_PER_MINUTE = 60_000;
 /** Options for {@link rankFlaky}. */
 export interface RankOptions {
   /**
-   * Wall time of the job attempt that `meta` describes, in milliseconds, or `undefined` when it
-   * is not known (for example from the job timings GitHub's API reports). When given, it replaces
-   * the default estimate for every job. Without it, a job's duration is estimated as the sum of
+   * Wall time of the job attempt that `meta` describes, in milliseconds (for example from the
+   * job timings GitHub's API reports), or `undefined` when it is not known. When given, it
+   * replaces the default estimate for every job, so an `undefined` makes that job untimed.
+   * It is called once per job attempt. Without it, a job's duration is estimated as the sum of
    * `durationMs` over every result the observations hold for that job attempt.
    */
   readonly jobDurationMs?: (meta: RunMeta) => number | undefined;
@@ -34,8 +35,9 @@ export interface RankedTest {
   readonly failureRateLower: number;
   /** Median duration of the jobs that ran the test (passed or failed) and have a known duration. */
   readonly jobDurationMs: number;
-  /** Jobs that ran the test with a known duration, and with none. */
+  /** Job attempts that ran the test (skips aside) and have a known duration. */
   readonly timedJobs: number;
+  /** Job attempts that ran the test (skips aside) with no known duration. */
   readonly untimedJobs: number;
   /** `failureRateLower × runs × jobDurationMs`, in minutes; the ranking key. Not rounded. */
   readonly impactMinutes: number;
