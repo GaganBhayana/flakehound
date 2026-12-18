@@ -20,7 +20,11 @@ export interface FailureCluster extends FailureSignature {
 export interface TestFailures {
   readonly repo: string;
   readonly test: Pick<TestResult, 'id' | 'suite' | 'name' | 'classname' | 'file'>;
-  /** Failed or errored results of the test, the sum of the cluster counts. */
+  /**
+   * Failed or errored results of the test, the sum of the cluster counts. In-job retries
+   * recorded only as `rerunFailures` are not counted, so this can be lower than
+   * `TestVerdict.failures` from `detectFlaky`.
+   */
   readonly failures: number;
   /** Most frequent first; ties go to the most recently seen, then to the lower signature key. */
   readonly clusters: readonly FailureCluster[];
