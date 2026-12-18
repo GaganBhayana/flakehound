@@ -1,0 +1,19 @@
+// Test data for src/quarantine: a Vitest file the editors change. Never run.
+import { describe, expect, it, test } from 'vitest';
+
+type Row<T> = { readonly id: number; readonly value: T };
+
+describe('rows', () => {
+	test.concurrent('sorts ${rows} by id', async () => {
+		const rows: Row<string>[] = [{ id: 2, value: 'b' }, { id: 1, value: 'a' }];
+		expect(rows.toSorted((a, b) => a.id - b.id)[0]?.id).toBe(1);
+	});
+
+	it(`counts ünïcödé and emoji 🙂`, () => {
+		expect([...'🙂'].length).toBe(1);
+	});
+
+	test.each([1, 2])('doubles %i', (n) => {
+		expect(n * 2).toBeGreaterThan(n);
+	});
+});

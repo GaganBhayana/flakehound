@@ -61,11 +61,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with a small synthetic history.
 
 ### FH-009 Quarantine file generators
-- Status: todo
+- Status: done (PR #10)
 - Size: M
 - Depends on: FH-002
-- Goal: `src/quarantine/` produces minimal, reversible quarantine edits: Jest/Vitest (`test.skip` with a `// flakehound: quarantined until YYYY-MM-DD (#issue)` comment), pytest (`@pytest.mark.skip(reason=...)` or a `quarantine.txt` list), Go (`t.Skip`). Plus an un-quarantine operation.
+- Goal: `src/quarantine/` produces minimal, reversible quarantine edits: Jest/Vitest (`test.skip` with a `// flakehound: quarantined until YYYY-MM-DD (#issue)` comment), Go (`t.Skip`). Plus an un-quarantine operation. pytest moved to FH-009b.
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte.
+
+### FH-009b pytest quarantine edits
+- Status: todo
+- Size: M
+- Depends on: FH-009
+- Goal: extend `src/quarantine/` with pytest: `@pytest.mark.skip(reason="flakehound: quarantined until YYYY-MM-DD (#issue)")` above `def test_…` (functions, `async def`, methods in `Test…` classes, after other decorators, at the def's indent), or a line in a `quarantine.txt` list of node ids when the file does not import `pytest`; plus un-quarantine for both, and `.py` in `quarantineTest`.
+- Acceptance: tests apply and revert edits on fixture files byte-for-byte, including CRLF, decorators, nested classes, parametrised names (`test_x[1]` maps to the function) and names that appear only in strings or comments.
 
 ### FH-010 Report renderer
 - Status: todo
