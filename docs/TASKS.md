@@ -54,7 +54,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with three failure modes for one test.
 
 ### FH-008 Flakiness ranking and wasted-time estimate
-- Status: todo
+- Status: done (PR #9)
 - Size: S
 - Depends on: FH-005
 - Goal: `src/stats/rank.ts` ranks flaky tests by impact (failure rate × runs × job duration) and estimates CI minutes wasted on reruns.
