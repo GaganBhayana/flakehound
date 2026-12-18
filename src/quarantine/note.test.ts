@@ -34,6 +34,17 @@ describe('parseQuarantineNote', () => {
     assert.equal(NOTE_PATTERN.test('flakehound: quarantined until 2027-01-31 (#0)'), true, 'the issue part is optional, so the date still matches');
     assert.deepEqual(parseQuarantineNote('flakehound: quarantined until 2027-01-31 (#0)'), { until: '2027-01-31' });
   });
+
+  it('returns undefined for a note quarantineNote would refuse to write', () => {
+    for (const note of [
+      'flakehound: quarantined until 2027-02-30 (#4)',
+      'flakehound: quarantined until 2027-13-01',
+      'flakehound: quarantined until 2027-01-31 (#99999999999999999999)',
+      'flakehound: quarantined until 2027-01-311',
+    ]) {
+      assert.equal(parseQuarantineNote(note), undefined, note);
+    }
+  });
 });
 
 describe('checkTarget', () => {

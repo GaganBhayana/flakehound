@@ -40,7 +40,7 @@ export interface EditTarget {
 export const MAX_SOURCE_LENGTH = 2_000_000;
 
 /** Note text with optional issue, as written by {@link quarantineNote}. Captures the date and issue. */
-export const NOTE_PATTERN = /flakehound: quarantined until (\d{4}-\d{2}-\d{2})(?: \(#([1-9]\d*)\))?/;
+export const NOTE_PATTERN = /flakehound: quarantined until (\d{4}-\d{2}-\d{2})(?!\d)(?: \(#([1-9]\d*)\))?/;
 
 /**
  * The note FlakeHound writes next to a quarantined test, for example
@@ -61,11 +61,20 @@ export function quarantineNote(mark: QuarantineMark): string {
   return `flakehound: quarantined until ${mark.until}${issue === undefined ? '' : ` (#${issue})`}`;
 }
 
-/** Reads a note written by {@link quarantineNote} back into its date and issue. */
+/**
+ * Reads a note written by {@link quarantineNote} back into its date and issue. Returns
+ * undefined when there is no note, or when the note is one {@link quarantineNote} would refuse
+ * to write (a date that is not a real day, an issue number past `Number.MAX_SAFE_INTEGER`).
+ */
 export function parseQuarantineNote(text: string): QuarantineMark | undefined {
   const match = NOTE_PATTERN.exec(text);
   if (match === null) return undefined;
-  return match[2] === undefined ? { until: match[1] ?? '' } : { until: match[1] ?? '', issue: Number(match[2]) };
+  const mark = match[2] === undefined ? { until: match[1] ?? '' } : { until: match[1] ?? '', issue: Number(match[2]) };
+  try {
+    return quarantineNote(mark) === match[0] ? mark : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Checks the target and returns its `line`. Throws a `RangeError` for a bad name or line. */
