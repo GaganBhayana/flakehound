@@ -61,7 +61,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests with a small synthetic history.
 
 ### FH-009 Quarantine file generators
-- Status: review
+- Status: review (PR #10)
 - Size: M
 - Depends on: FH-002
 - Goal: `src/quarantine/` produces minimal, reversible quarantine edits: Jest/Vitest (`test.skip` with a `// flakehound: quarantined until YYYY-MM-DD (#issue)` comment), Go (`t.Skip`). Plus an un-quarantine operation. pytest moved to FH-009b.
