@@ -82,6 +82,50 @@ export function goMask(text: string): Uint8Array {
   return mask;
 }
 
+/**
+ * Masks a Python file: `#` comments and string literals, triple-quoted ones included (string
+ * prefixes such as `r`, `b` or `f` stay code). A one-quote string ends at a line break unless
+ * the break is escaped, so one bad quote affects one line.
+ */
+export function pyMask(text: string): Uint8Array {
+  const mask = new Uint8Array(text.length);
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] ?? '';
+    let end: number | undefined;
+    if (c === '#') end = lineEnd(text, i);
+    else if (c === '"' || c === "'") end = text.startsWith(c.repeat(3), i) ? tripleEnd(text, i, c) : pyQuotedEnd(text, i, c);
+    if (end === undefined) {
+      i++;
+    } else {
+      mask.fill(1, i, end);
+      i = end;
+    }
+  }
+  return mask;
+}
+
+/** End of a one-quote Python string after its closing quote; an escaped CRLF or LF continues it. */
+function pyQuotedEnd(text: string, from: number, quote: string): number {
+  for (let i = from + 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') i += text.startsWith('\r\n', i + 1) ? 2 : 1;
+    else if (c === quote) return i + 1;
+    else if (c === '\n' || c === '\r') return i;
+  }
+  return text.length;
+}
+
+/** End of a triple-quoted Python string after its closing quotes, or the text length. */
+function tripleEnd(text: string, from: number, quote: string): number {
+  const close = quote.repeat(3);
+  for (let i = from + 3; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text.startsWith(close, i)) return i + 3;
+  }
+  return text.length;
+}
+
 function lineEnd(text: string, from: number): number {
   const end = text.indexOf('\n', from);
   return end === -1 ? text.length : end;
