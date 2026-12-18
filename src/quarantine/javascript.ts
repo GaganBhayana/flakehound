@@ -24,6 +24,8 @@ interface JsTest {
   readonly chainEnd: number;
   readonly kind: 'plain' | 'skipped' | 'quarantined' | 'other';
   readonly chain: string;
+  /** Another test call starts on the same line, so the note line above would be shared. */
+  readonly sharesLine: boolean;
 }
 
 const CALL = /(?<![\p{ID_Continue}$.])(xit|xtest|fit|it|test)((?:\.[\p{ID_Start}$][\p{ID_Continue}$]*)*)\s*\(\s*/gu;
@@ -34,7 +36,8 @@ const NOTE_LINE = /^[ \t]*\/\/ flakehound: quarantined until \d{4}-\d{2}-\d{2}(?
  * `it` and `.concurrent`), with a `// flakehound: quarantined until YYYY-MM-DD (#issue)` line
  * above it at the same indent and with the file's line break. Only tests whose name is one
  * string literal are found, so `test.each` tables and computed names are `not_found`;
- * `test.only`, `fit`, `.failing` and other modifiers are `unsupported`.
+ * `test.only`, `fit`, `.failing` and other modifiers, and a test that starts on the same line
+ * as another test call, are `unsupported`. A leading BOM stays first in the file.
  * {@link unquarantineJsTest} reverts the edit byte for byte. Throws a `RangeError` for an
  * invalid target or mark.
  */
@@ -47,7 +50,8 @@ export function quarantineJsTest(source: string, target: EditTarget, mark: Quara
   if (test.kind === 'quarantined') return fail('already_quarantined', test, 'is already quarantined');
   if (test.kind === 'skipped') return fail('already_skipped', test, 'is already skipped');
   if (test.kind === 'other') return fail('unsupported', test, `uses ${test.chain}, which is not edited`);
-  const start = lineStart(source, test.start);
+  if (test.sharesLine) return fail('unsupported', test, 'starts on the same line as another test');
+  const start = afterBom(source, lineStart(source, test.start));
   const text =
     source.slice(0, start) + indentAt(source, start) + '// ' + note + lineBreakAt(source, test.start) +
     source.slice(start, test.chainEnd) + '.skip' + source.slice(test.chainEnd);
@@ -65,7 +69,7 @@ export function unquarantineJsTest(source: string, target: EditTarget): EditResu
   if (!found.ok) return found;
   const { test } = found;
   const start = lineStart(source, test.start);
-  const noteStart = lineStart(source, start - 1);
+  const noteStart = afterBom(source, lineStart(source, start - 1));
   const text = source.slice(0, noteStart) + source.slice(start, test.chainEnd - '.skip'.length) + source.slice(test.chainEnd);
   return { ok: true, text, line: test.line };
 }
@@ -90,10 +94,18 @@ function findTarget(
 /** Lists the `test`/`it` calls in code (not in comments or strings) with a literal name. */
 function findJsTests(source: string): JsTest[] {
   const mask = jsMask(source);
+  const calls = [...source.matchAll(CALL)].filter((match) => mask[match.index] !== 1);
+  // Lines where more than one test call starts, whatever their names.
+  const shared = new Set<number>();
+  const seen = new Set<number>();
+  for (const match of calls) {
+    const begin = lineStart(source, match.index);
+    if (seen.has(begin)) shared.add(begin);
+    seen.add(begin);
+  }
   const tests: JsTest[] = [];
-  for (const match of source.matchAll(CALL)) {
+  for (const match of calls) {
     const start = match.index;
-    if (mask[start] === 1) continue;
     const name = readLiteral(source, start + match[0].length);
     if (name === undefined) continue;
     const base = match[1] ?? '';
@@ -102,7 +114,10 @@ function findJsTests(source: string): JsTest[] {
     const lineBegin = lineStart(source, start);
     // A test whose line starts inside a comment or template text can't get a note line above it.
     if (mask[lineBegin] === 1 && lineBegin !== start) continue;
-    tests.push({ name, line: lineAt(source, start), start, chainEnd, kind: classify(source, base, chain, lineBegin), chain: base + chain });
+    const sharesLine = shared.has(lineBegin);
+    const kind = classify(source, base, chain, lineBegin);
+    // FlakeHound never writes a note above a shared line, so such a note belongs to no test here.
+    tests.push({ name, line: lineAt(source, start), start, chainEnd, kind: sharesLine && kind === 'quarantined' ? 'skipped' : kind, chain: base + chain, sharesLine });
   }
   return tests;
 }
@@ -110,12 +125,17 @@ function findJsTests(source: string): JsTest[] {
 function classify(source: string, base: string, chain: string, lineBegin: number): JsTest['kind'] {
   const plain = base === 'it' || base === 'test';
   if (plain && (chain === '.skip' || chain === '.concurrent.skip') && lineBegin > 0) {
-    const noteLine = source.slice(lineStart(source, lineBegin - 1), lineBegin - 1);
+    const noteLine = source.slice(afterBom(source, lineStart(source, lineBegin - 1)), lineBegin - 1);
     if (NOTE_LINE.test(noteLine)) return 'quarantined';
   }
   const parts = chain.split('.');
   if (base === 'xit' || base === 'xtest' || parts.includes('skip') || parts.includes('todo')) return 'skipped';
   return plain && (chain === '' || chain === '.concurrent') ? 'plain' : 'other';
+}
+
+/** Moves an offset of 0 past a leading byte order mark, so edits keep the BOM first. */
+function afterBom(source: string, offset: number): number {
+  return offset === 0 && source.startsWith('\uFEFF') ? 1 : offset;
 }
 
 /** Decodes the string literal at `at` when it is the whole first argument, else undefined. */

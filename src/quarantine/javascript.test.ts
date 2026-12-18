@@ -162,6 +162,30 @@ describe('unquarantineJsTest', () => {
     assert.equal(text(unquarantineJsTest(first, { name: 'loads a user' })), jest);
   });
 
+  it('never pairs a note with a test that shares its line', () => {
+    const neighbours = "test.skip('hand', () => {}); test('b', () => {});\n";
+    const shared = quarantineJsTest(neighbours, { name: 'b' }, MARK);
+    assert.deepEqual(shared.ok ? 'ok' : [shared.code, shared.lines], ['unsupported', [1]]);
+    // A note above a shared line was not written by FlakeHound, so the hand-written skip stays.
+    const noted = `// ${'flakehound: quarantined until 2027-01-31'}\n${neighbours}`;
+    const result = unquarantineJsTest(noted, { name: 'hand' });
+    assert.equal(result.ok ? 'ok' : result.code, 'not_quarantined');
+    const twoPlain = "  test('a', () => {}); it.each([1])('n %i', () => {});\n";
+    assert.equal(quarantineJsTest(twoPlain, { name: 'a' }, MARK).ok, false, 'a test.each call counts as a neighbour too');
+    const ownLines = "test('a', () => {\n}); test('b', () => {});\n";
+    const b = text(quarantineJsTest(ownLines, { name: 'b' }, MARK));
+    assert.equal(text(unquarantineJsTest(b, { name: 'b' })), ownLines, 'one test starting per line is fine');
+  });
+
+  it('keeps a leading BOM first in the file', () => {
+    for (const lineBreak of ['\n', '\r\n']) {
+      const source = `\uFEFFtest('first', () => {});${lineBreak}`;
+      const quarantined = text(quarantineJsTest(source, { name: 'first' }, MARK));
+      assert.equal(quarantined, `\uFEFF// flakehound: quarantined until 2027-01-31 (#42)${lineBreak}test.skip('first', () => {});${lineBreak}`);
+      assert.equal(text(unquarantineJsTest(quarantined, { name: 'first' })), source);
+    }
+  });
+
   it('reports a name that is not there', () => {
     const result = unquarantineJsTest(jest, { name: 'missing' });
     assert.equal(result.ok ? 'ok' : result.code, 'not_found');
