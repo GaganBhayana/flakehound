@@ -104,6 +104,27 @@ describe('quarantinePytestTest', () => {
     assert.equal(code(quarantinePytestTest(notCase, { name: 'test_a' }, MARK)), 'not_found');
   });
 
+  it('reads TestCase bases past calls and type parameters', () => {
+    const headers = ['class DbCase(mixin(1), unittest.TestCase):', 'class DbCase[T](unittest.TestCase):', 'class DbCase [T: (int, str)] (\n    unittest.TestCase,\n):'];
+    for (const header of headers) {
+      const source = `import pytest\nimport unittest\n\n${header}\n    def test_a(self):\n        pass\n`;
+      const quarantined = text(quarantinePytestTest(source, { name: 'DbCase::test_a' }, MARK));
+      assert.equal(text(unquarantinePytestTest(quarantined, { name: 'DbCase::test_a' })), source, header);
+    }
+    const notCase = ['class Helper[T: TestCase](object):', 'class Helper(object): base = TestCase'];
+    for (const header of notCase) {
+      const source = `import pytest\n\n${header}\n    def test_a(self):\n        pass\n`;
+      assert.equal(code(quarantinePytestTest(source, { name: 'test_a' }, MARK)), 'not_found', header);
+    }
+  });
+
+  it('reverts a def indented with a form feed', () => {
+    const source = 'import pytest\n\n\fdef test_a():\n    pass\n';
+    const quarantined = text(quarantinePytestTest(source, { name: 'test_a' }, MARK));
+    assert.equal(quarantined, `import pytest\n\n\f@pytest.mark.skip(reason="flakehound: quarantined until 2027-01-31 (#42)")\n\fdef test_a():\n    pass\n`);
+    assert.equal(text(unquarantinePytestTest(quarantined, { name: 'test_a' })), source);
+  });
+
   it('stays linear on large files', () => {
     const cases = [
       `import pytest\n${'@pytest.mark.a\n'.repeat(120_000)}def test_a():\n    pass\n`,

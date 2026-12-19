@@ -40,9 +40,8 @@ interface PyTest {
 
 const DEF = /^(?:async[ \t]+)?def[ \t]+([\p{L}_][\p{L}\p{N}_]*)[ \t]*[([]/u;
 const CLASS = /^class[ \t]+([\p{L}_][\p{L}\p{N}_]*)/u;
-const CLASS_BASES = /^class[ \t]+[\p{L}_][\p{L}\p{N}_]*[ \t]*\(([^)]*)\)/u;
 const SKIP_DECORATOR = /^@[ \t]*(?:[\p{L}_][\p{L}\p{N}_]*[ \t]*\.[ \t]*)*skip(?:if|If|Unless)?(?![\p{L}\p{N}_])/u;
-const NOTE_DECORATOR = /^[ \t]*@pytest\.mark\.skip\(reason="flakehound: quarantined until \d{4}-\d{2}-\d{2}(?: \(#[1-9]\d*\))?"\)[ \t]*\r?$/;
+const NOTE_DECORATOR = /^[ \t\f]*@pytest\.mark\.skip\(reason="flakehound: quarantined until \d{4}-\d{2}-\d{2}(?: \(#[1-9]\d*\))?"\)[ \t]*\r?$/;
 const IMPORT = /^import[ \t]+([^#\r\n;]*)/;
 
 /**
@@ -153,12 +152,34 @@ function findPytestTests(source: string, mask: Uint8Array, lines: readonly PyLin
 
 /**
  * The base list of a class header, read across all its physical lines (Black wraps long ones)
- * with strings and comments blanked, or `''` when it has none.
+ * with strings and comments blanked, or `''` when it has none. A type-parameter list
+ * (`class C[T]`) is skipped, and the bases run to the bracket that closes them.
  */
 function classBases(source: string, mask: Uint8Array, line: PyLine): string {
   let code = '';
   for (let i = line.first; i < line.end; i++) code += mask[i] === 1 ? ' ' : source[i];
-  return CLASS_BASES.exec(code)?.[1] ?? '';
+  let i = CLASS.exec(code)?.[0].length ?? code.length;
+  i = skipBlanks(code, i);
+  if (code[i] === '[') i = skipBlanks(code, closingBracket(code, i));
+  return code[i] === '(' ? code.slice(i + 1, closingBracket(code, i) - 1) : '';
+}
+
+/** Offset just after the bracket that closes the one at `open`, or the text length. */
+function closingBracket(code: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    const c = code[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if ((c === ')' || c === ']' || c === '}') && --depth === 0) return i + 1;
+  }
+  return code.length;
+}
+
+/** Offset of the first character from `start` that is not whitespace or a line break. */
+function skipBlanks(code: string, start: number): number {
+  let i = start;
+  while (i < code.length && /\s/.test(code[i] ?? '')) i++;
+  return i;
 }
 
 /** The decorator lines right above the logical line at `index`, at the same indent. */
