@@ -5,6 +5,7 @@ import type { EditResult, EditTarget, QuarantineMark } from './note.ts';
 
 export { quarantineGoTest, unquarantineGoTest } from './go.ts';
 export { quarantineJsTest, unquarantineJsTest } from './javascript.ts';
+export { addToQuarantineList, MAX_NODE_ID_LENGTH, pytestNodeId, QUARANTINE_LIST_FILE, removeFromQuarantineList } from './list.ts';
 export { quarantinePytestTest, unquarantinePytestTest } from './python.ts';
 export {
   MAX_SOURCE_LENGTH,
@@ -31,8 +32,9 @@ export function quarantineLanguage(path: string): QuarantineLanguage | undefined
 
 /**
  * Quarantines one test in the file at `path` (used only to pick the language) and returns the
- * new text. Files of other languages are `unsupported`. Throws a `RangeError` for an invalid
- * target or mark.
+ * new text. Files of other languages are `unsupported`; a pytest file without `import pytest`
+ * is `use_list`: put `pytestNodeId(path, target.name)` on the quarantine list with
+ * {@link addToQuarantineList} instead. Throws a `RangeError` for an invalid target or mark.
  */
 export function quarantineTest(path: string, source: string, target: EditTarget, mark: QuarantineMark): EditResult {
   const language = quarantineLanguage(path);
