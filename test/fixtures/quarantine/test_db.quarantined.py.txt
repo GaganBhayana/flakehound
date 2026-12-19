@@ -1,0 +1,65 @@
+# Test data for src/quarantine: a pytest file the editors change. Never run.
+# def test_in_comment(): pass
+import os, pytest
+import unittest
+
+DOC = """
+def test_in_docstring():
+    pass
+"""
+NAME = 'def test_in_string(): pass'
+
+
+@pytest.mark.skip(reason="flakehound: quarantined until 2027-01-31 (#42)")
+def test_connect():
+    assert os.environ.get("DB_URL", "x") \
+        != ""
+
+
+@pytest.mark.parametrize(
+    "size",
+    [1, 2],
+)
+@pytest.mark.timeout(5)
+@pytest.mark.skip(reason="flakehound: quarantined until 2027-01-31 (#42)")
+async def test_timeout(size):
+    pass
+
+
+@pytest.mark.skip(reason="tracked in #7")
+def test_skipped_by_hand():
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "posix only")
+def test_skipped_on_windows():
+    pass
+
+
+def helper():
+    def test_inner():
+        pass
+
+
+class TestPool:
+    LIMIT = (1,
+2)
+
+    @pytest.mark.skip(reason="flakehound: quarantined until 2027-01-31 (#42)")
+    def test_retry(self):
+        pass
+
+    class TestNested:
+    	@pytest.mark.skip(reason="flakehound: quarantined until 2027-01-31 (#42)")
+    	def test_retry(self):
+    	    pass
+
+
+class Helpers:
+    def test_hidden(self):
+        pass
+
+
+class DbCase(unittest.TestCase):
+    def test_retry(self):
+        pass

@@ -1,9 +1,11 @@
 import { quarantineGoTest, unquarantineGoTest } from './go.ts';
 import { quarantineJsTest, unquarantineJsTest } from './javascript.ts';
+import { quarantinePytestTest, unquarantinePytestTest } from './python.ts';
 import type { EditResult, EditTarget, QuarantineMark } from './note.ts';
 
 export { quarantineGoTest, unquarantineGoTest } from './go.ts';
 export { quarantineJsTest, unquarantineJsTest } from './javascript.ts';
+export { quarantinePytestTest, unquarantinePytestTest } from './python.ts';
 export {
   MAX_SOURCE_LENGTH,
   NOTE_PATTERN,
@@ -17,12 +19,13 @@ export {
 } from './note.ts';
 
 /** Source languages the quarantine editors change. */
-export type QuarantineLanguage = 'javascript' | 'go';
+export type QuarantineLanguage = 'javascript' | 'go' | 'python';
 
 /** The editor language for a test file path, by extension, or undefined when there is none. */
 export function quarantineLanguage(path: string): QuarantineLanguage | undefined {
   if (/\.[cm]?[jt]sx?$/.test(path)) return 'javascript';
   if (path.endsWith('_test.go')) return 'go';
+  if (path.endsWith('.py')) return 'python';
   return undefined;
 }
 
@@ -35,6 +38,7 @@ export function quarantineTest(path: string, source: string, target: EditTarget,
   const language = quarantineLanguage(path);
   if (language === 'javascript') return quarantineJsTest(source, target, mark);
   if (language === 'go') return quarantineGoTest(source, target, mark);
+  if (language === 'python') return quarantinePytestTest(source, target, mark);
   return unsupportedPath(path);
 }
 
@@ -43,6 +47,7 @@ export function unquarantineTest(path: string, source: string, target: EditTarge
   const language = quarantineLanguage(path);
   if (language === 'javascript') return unquarantineJsTest(source, target);
   if (language === 'go') return unquarantineGoTest(source, target);
+  if (language === 'python') return unquarantinePytestTest(source, target);
   return unsupportedPath(path);
 }
 

@@ -68,11 +68,18 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte.
 
 ### FH-009b pytest quarantine edits
-- Status: todo
+- Status: done (PR #11)
 - Size: M
 - Depends on: FH-009
-- Goal: extend `src/quarantine/` with pytest: `@pytest.mark.skip(reason="flakehound: quarantined until YYYY-MM-DD (#issue)")` above `def test_…` (functions, `async def`, methods in `Test…` classes, after other decorators, at the def's indent), or a line in a `quarantine.txt` list of node ids when the file does not import `pytest`; plus un-quarantine for both, and `.py` in `quarantineTest`.
+- Goal: extend `src/quarantine/` with pytest: `@pytest.mark.skip(reason="flakehound: quarantined until YYYY-MM-DD (#issue)")` above `def test_…` (functions, `async def`, methods in `Test…` classes, after other decorators, at the def's indent); plus un-quarantine, and `.py` in `quarantineTest`. A file that does not import `pytest` is refused here; the list for those files is FH-009c.
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte, including CRLF, decorators, nested classes, parametrised names (`test_x[1]` maps to the function) and names that appear only in strings or comments.
+
+### FH-009c pytest quarantine list for files without `import pytest`
+- Status: todo
+- Size: S
+- Depends on: FH-009b
+- Goal: add and remove a line `<path>::<node id>  # flakehound: quarantined until YYYY-MM-DD (#issue)` in a `quarantine.txt` list of pytest node ids, for test files that do not import `pytest` (where FH-009b refuses), with a short `conftest.py` snippet in the docs that skips the listed ids; `quarantineTest` callers get a clear code telling them to use the list.
+- Acceptance: tests add and remove entries byte-for-byte (CRLF, missing final newline, duplicates refused, entries written by hand left alone) and refuse node ids with line breaks or `#`.
 
 ### FH-010 Report renderer
 - Status: todo
