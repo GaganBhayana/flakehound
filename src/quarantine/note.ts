@@ -19,7 +19,12 @@ export type EditErrorCode =
   /** The test is written in a form the editor does not change (`test.each`, a one-line Go func …). */
   | 'unsupported'
   /** Un-quarantine found no FlakeHound note on that test. */
-  | 'not_quarantined';
+  | 'not_quarantined'
+  /**
+   * The test is in a pytest file that does not `import pytest`, so the decorator edit cannot be
+   * made: add its node id to the quarantine list (`addToQuarantineList`) instead, or remove it.
+   */
+  | 'use_list';
 
 /** Outcome of a quarantine or un-quarantine edit. `line` is the 1-based line of the test in the input text. */
 export type EditResult =
