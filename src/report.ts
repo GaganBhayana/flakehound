@@ -14,7 +14,7 @@ export const DEFAULT_MAX_TESTS = 10;
 /** Failure modes listed per test in the weekly report when `maxClusters` is not given. */
 export const DEFAULT_MAX_CLUSTERS = 3;
 
-/** Line breaks, other control characters and bidirectional overrides: never shown as is. */
+/** Line breaks, other control characters and bidirectional overrides and isolates: shown as spaces. */
 const UNSAFE_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g;
 
 /** Cuts `text` to `max` characters, ending with `…` when cut, without splitting a surrogate pair. */
@@ -28,14 +28,15 @@ function cut(text: string, max: number): string {
 
 /**
  * Shows untrusted text (test names, paths, failure messages) as one Markdown code span:
- * line breaks and control characters become spaces, bidirectional overrides are dropped,
+ * line breaks, control characters and bidirectional overrides and isolates become spaces,
  * whitespace is collapsed and the text is cut to `max` characters. Inside a code span
  * nothing is formatted, linked, or turned into an @mention or issue reference, and the
  * fence is one backtick longer than any run of backticks in the text, so the text cannot
  * end the span. In a table cell (`cell`), `|` is escaped as GFM requires. Empty text
- * shows as `(none)`.
+ * shows as `(none)`. Throws a `RangeError` when `max` is not a positive whole number.
  */
 export function codeSpan(text: string, max: number = MAX_MESSAGE_LENGTH, cell = false): string {
+  checkLimit('max', max);
   const value = cut(text.replace(UNSAFE_CHARACTERS, ' ').replace(/\s+/g, ' ').trim(), max);
   if (value === '') return '(none)';
   const longest = Math.max(0, ...(value.match(/`+/g) ?? []).map((run) => run.length));
@@ -162,7 +163,7 @@ export function renderPrSummary(input: PrSummaryInput, options: PrSummaryOptions
       '',
       flaky.length === 0
         ? 'None of the failed tests is known to be flaky; these failures may come from this change.'
-        : `${plural(flaky.length, 'failed test is', 'failed tests are')} known to be flaky, but the others may come from this change.`,
+        : `${plural(flaky.length, 'failed test is', 'failed tests are')} known to be flaky, but ${other.length === 1 ? 'the other one' : 'the others'} may come from this change.`,
     );
   }
 

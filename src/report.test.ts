@@ -182,6 +182,14 @@ describe('renderPrSummary', () => {
     assert.equal(summary.markdown, '### FlakeHound: no failed tests\n\nNo test failed in this run.\n');
   });
 
+  it('says "the other one" when one failure is known flaky and one is not', () => {
+    const summary = renderPrSummary({ failures: prRun(['pool', 'steady']), verdicts });
+    assert.deepEqual([summary.knownFlaky, summary.other], [1, 1]);
+    assert.match(summary.markdown, /^1 failed test is known to be flaky, but the other one may come from this change\.$/m);
+    const two = renderPrSummary({ failures: prRun(['pool', 'steady', 'migrate']), verdicts });
+    assert.match(two.markdown, /but the others may come/);
+  });
+
   it('matches tests to verdicts by repository too', () => {
     const elsewhere = groupFailures(history({ pool: 'F' }, 'other/repo'));
     assert.equal(renderPrSummary({ failures: elsewhere, verdicts }).safeToRerun, false);
@@ -221,6 +229,11 @@ describe('codeSpan', () => {
     assert.equal(shown.length, MAX_MESSAGE_LENGTH + 2);
     assert.ok(shown.endsWith('…`'));
     assert.equal(codeSpan('ab😀cd', 4), '`ab…`');
+  });
+
+  it('refuses a max that is not a positive whole number', () => {
+    for (const max of [0, -1, 1.5, Number.NaN]) assert.throws(() => codeSpan('hello', max), /max must be/, String(max));
+    assert.equal(codeSpan('hello', 1), '`…`');
   });
 
   it('shows empty text as (none)', () => {
