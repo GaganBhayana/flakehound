@@ -82,7 +82,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests add and remove entries byte-for-byte (CRLF, missing final newline, duplicates refused, entries written by hand left alone) and refuse node ids with line breaks or `#`.
 
 ### FH-010 Report renderer
-- Status: todo
+- Status: done (PR #12)
 - Size: S
 - Depends on: FH-007, FH-008
 - Goal: `src/report.ts` renders a Markdown summary for PR comments and a weekly report.
