@@ -75,7 +75,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 - Acceptance: tests apply and revert edits on fixture files byte-for-byte, including CRLF, decorators, nested classes, parametrised names (`test_x[1]` maps to the function) and names that appear only in strings or comments.
 
 ### FH-009c pytest quarantine list for files without `import pytest`
-- Status: review (PR #13)
+- Status: done (PR #13)
 - Size: S
 - Depends on: FH-009b
 - Goal: add and remove a line `<path>::<node id>  # flakehound: quarantined until YYYY-MM-DD (#issue)` in a `quarantine.txt` list of pytest node ids, for test files that do not import `pytest` (where FH-009b refuses), with a short `conftest.py` snippet in the docs that skips the listed ids; `quarantineTest` callers get a clear code telling them to use the list.
