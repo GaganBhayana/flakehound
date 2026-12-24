@@ -133,3 +133,35 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Depends on: FH-009, FH-014; external: forge-core v0.1.0 tag
 - Goal: `src/jobs/quarantine.ts` opens a tracking issue for a flaky test, then a branch and PR that applies the FH-009 edit with the issue number and an expiry date (default 14 days), and opens an un-quarantine PR once the date passes or the test is stable again. Off unless the repo's config enables it; never more than a configured number of open quarantine PRs.
 - Acceptance: tests with forge-core's fake HTTP client for open, skip when disabled, the open-PR cap, and expiry leading to an un-quarantine PR.
+
+## M2 Launch (24 May 2027)
+
+AI explanations and quarantine PRs are FH-015 and FH-016. These cover the dashboard, repository config, weekly report and launch docs.
+
+### FH-017 Trend and wasted-time series
+- Status: todo
+- Size: S
+- Depends on: FH-008
+- Goal: `src/stats/trends.ts`: from stored observations, per ISO week and per repository, the number of flaky tests, their failure count and the estimated CI time wasted (FH-008), with weeks without runs shown as gaps and too-small samples marked. Pure, no I/O.
+- Acceptance: table tests across a year boundary, empty weeks, time zones (UTC weeks), missing durations and a large history in linear time.
+
+### FH-018 Repository settings: schema and defaults
+- Status: todo
+- Size: S
+- Depends on: FH-005
+- Goal: `src/config.ts`: a validated settings object (detection window and minimum sample, quarantine on or off, expiry days, open-PR cap, explanations on or off and their budget) with safe defaults: quarantine and explanations off. Validate with forge-core's schema module (adding the Git dependency on a release tag if the repo has none yet). Reading `.flakehound.yml` waits for a forge-core release with the YAML parser.
+- Acceptance: tests for defaults, each limit, unknown keys rejected with a readable path, and error messages that never echo values.
+
+### FH-019 Dashboard pages
+- Status: todo
+- Size: M
+- Depends on: FH-013, FH-017
+- Goal: `src/dashboard/build.ts` writes a static per-repository page from the store: the FH-008 ranking, wasted hours and the FH-017 trends as an accessible table with a simple inline SVG chart. All test names and messages are untrusted and escaped; no third-party scripts or fonts.
+- Acceptance: tests for hostile test names (escaped), an empty repository, a long list capped with a count, and no `<script>` in the output.
+
+### FH-020 Quick start, privacy and self-hosting docs
+- Status: todo
+- Size: S
+- Depends on: FH-011, FH-016
+- Goal: `docs/quickstart.md` (add the Action, set permissions, read the first report), `docs/privacy.md` (what is uploaded and stored, per PLAN's privacy rule) and `docs/self-hosting.md` (the Postgres schema and settings), linked from the README.
+- Acceptance: a test checks relative links, and that the workflow example's inputs match `action.yml`.
