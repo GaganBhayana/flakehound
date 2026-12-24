@@ -54,7 +54,8 @@ export function addToQuarantineList(list: string, nodeId: string, mark: Quaranti
     };
   }
   const entry = `${nodeId}  # ${note}`;
-  const lineBreak = lastLineBreak(list);
+  // After a lone `\r` at the end, `\r\n`: remove takes a `\r` before the `\n` along with it.
+  const lineBreak = list.endsWith('\r') ? '\r\n' : lastLineBreak(list);
   const breaks = count(list, '\n');
   if (list === '' || list === '\uFEFF' || list.endsWith('\n')) return { ok: true, text: list + entry + lineBreak, line: breaks + 1 };
   return { ok: true, text: list + lineBreak + entry, line: breaks + 2 };
@@ -120,17 +121,22 @@ function checkList(list: string): EditFailure | undefined {
   return { ok: false, code: 'unsupported', message: `quarantine list is longer than ${MAX_SOURCE_LENGTH} characters` };
 }
 
-/** `<file>.py::<name>` with no empty part between the `::`. */
+/** `<file>.py::<name>` with no empty part between the `::` of the name (parameters may hold `::`). */
 function isNodeId(nodeId: string): boolean {
-  const parts = nodeId.split('::');
-  return parts.length > 1 && /\.py$/.test(parts[0] ?? '') && parts.every((part) => part !== '');
+  const separator = nodeId.indexOf('::');
+  const names = withoutParameters(nodeId).slice(separator + 2).split('::');
+  return separator !== -1 && nodeId.slice(0, separator).endsWith('.py') && names.every((part) => part !== '');
 }
 
-/** `…::test_x[1]` without `[1]`; other node ids as they are. Matches the `conftest.py` snippet. */
+/**
+ * `…::test_x[1]` without `[1]`; other node ids as they are. The parameters start at the first `[`
+ * after the file part: class and test names cannot hold `[`, but a parameter id can hold `::`
+ * (`test_host[::1]`). Matches the `conftest.py` snippet.
+ */
 function withoutParameters(nodeId: string): string {
-  const last = nodeId.lastIndexOf('::') + 2;
-  const bracket = nodeId.indexOf('[', last);
-  return bracket > last && nodeId.endsWith(']') ? nodeId.slice(0, bracket) : nodeId;
+  const name = nodeId.indexOf('::') + 2;
+  const bracket = nodeId.indexOf('[', name);
+  return name > 1 && bracket > name && nodeId.endsWith(']') ? nodeId.slice(0, bracket) : nodeId;
 }
 
 /** The lines of the list that name a node id: text before the first `#`, trimmed. Blank and comment lines are left out. */

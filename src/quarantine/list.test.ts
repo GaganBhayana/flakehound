@@ -1,5 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { quarantineTest, unquarantineTest } from './index.ts';
 import { addToQuarantineList, MAX_NODE_ID_LENGTH, pytestNodeId, removeFromQuarantineList } from './list.ts';
 import { MAX_SOURCE_LENGTH, type EditResult } from './note.ts';
@@ -26,6 +31,8 @@ describe('addToQuarantineList', () => {
     ['a list without a final line break', 'a.py::t', `a.py::t\n${ENTRY}`],
     ['a CRLF list without a final line break', 'a.py::t\r\nb.py::t', `a.py::t\r\nb.py::t\r\n${ENTRY}`],
     ['a BOM list without a final line break', '\uFEFFa.py::t', `\uFEFFa.py::t\n${ENTRY}`],
+    ['a list ending with a lone CR', 'a.py::t\r', `a.py::t\r\r\n${ENTRY}`],
+    ['a list ending with a lone CR after LF lines', 'a.py::t\nb.py::t\r', `a.py::t\nb.py::t\r\r\n${ENTRY}`],
   ];
   for (const [label, list, expected] of cases) {
     it(`adds and removes an entry byte for byte in ${label}`, () => {
@@ -69,6 +76,11 @@ describe('addToQuarantineList', () => {
     const covered = addToQuarantineList(list, 'test_x.py::test_x[1]', MARK);
     assert.equal(code(covered), 'already_quarantined');
     assert.match(!covered.ok ? covered.message : '', /as "test_x\.py::test_x" on line 1/);
+    for (const id of ['test_x.py::test_x[::1]', 'test_x.py::test_x[a::b]', 'test_x.py::test_x[x[1]]']) {
+      assert.equal(code(addToQuarantineList(list, id, MARK)), 'already_quarantined', id);
+    }
+    const inClass = text(addToQuarantineList('', 'tests/[x]/test_x.py::TestX::test_x', MARK));
+    assert.equal(code(addToQuarantineList(inClass, 'tests/[x]/test_x.py::TestX::test_x[::1]', MARK)), 'already_quarantined');
     const cases = text(addToQuarantineList('', 'test_x.py::test_x[1]', MARK));
     assert.ok(addToQuarantineList(cases, 'test_x.py::test_x[2]', MARK).ok);
     assert.ok(addToQuarantineList(cases, 'test_x.py::test_x', MARK).ok);
@@ -97,6 +109,8 @@ describe('addToQuarantineList', () => {
       assert.equal(code(removeFromQuarantineList(`${id}\n`, id)), 'unsupported', JSON.stringify(id));
     }
     assert.ok(addToQuarantineList('', 'tests/test_a.py::test_a[a b-c::d]', MARK).ok);
+    assert.ok(addToQuarantineList('', 'tests/test_a.py::test_a[a::::b]', MARK).ok);
+    assert.ok(addToQuarantineList('', 'tests/test_a.py::test_a[::]', MARK).ok);
   });
 
   it('throws for an empty node id or an invalid mark', () => {
@@ -172,5 +186,42 @@ describe('quarantineTest with the list', () => {
     assert.equal(list, 'tests/test_plain.py::test_a  # flakehound: quarantined until 2027-01-31 (#42)\n');
     assert.equal(code(unquarantineTest(path, source, { name: 'test_a' })), 'use_list');
     assert.equal(text(removeFromQuarantineList(list, pytestNodeId(path, 'test_a'))), '');
+  });
+});
+
+describe('the conftest.py snippet in docs/quarantine.md', () => {
+  const python = spawnSync('python3', ['--version']);
+  const skip = python.error === undefined && python.status === 0 ? false : 'python3 is not installed';
+
+  it('skips the tests on a list written by addToQuarantineList', { skip }, () => {
+    const docs = readFileSync(new URL('../../docs/quarantine.md', import.meta.url), 'utf8');
+    const snippet = /```python\n([\s\S]*?)```/.exec(docs)?.[1];
+    assert.ok(snippet, 'docs/quarantine.md has a python block');
+    const listed = ['tests/test_param.py::test_host', ID, 'tests/test_param.py::test_n[1]', 'tests/[x]/test_b.py::test_b'];
+    const hand = '\uFEFF# quarantine list\r\n\r\ntests/test_slow.py::test_report  # skipped by hand, see #17\r\n';
+    const list = listed.reduce((before, id) => text(addToQuarantineList(before, id, MARK)), hand);
+    const reason = 'flakehound: quarantined until 2027-01-31 (#42)';
+    const skipped = {
+      'tests/test_param.py::test_host[::1]': reason,
+      'tests/test_param.py::test_host[127.0.0.1]': reason,
+      'tests/test_param.py::test_host[a b]': reason,
+      'tests/test_param.py::test_host[x[1]]': reason,
+      [ID]: reason,
+      'tests/test_param.py::test_n[1]': reason,
+      'tests/[x]/test_b.py::test_b[1]': reason,
+      'tests/test_slow.py::test_report': 'skipped by hand, see #17',
+    };
+    const ran = ['tests/test_param.py::test_n[2]', 'tests/test_db.py::TestPool::test_other', 'tests/test_param.py::test_hosts', 'tests/test_db.py::TestPool'];
+    const dir = mkdtempSync(join(tmpdir(), 'flakehound-conftest-'));
+    try {
+      writeFileSync(join(dir, 'conftest.py'), snippet);
+      writeFileSync(join(dir, 'quarantine.txt'), list);
+      const driver = fileURLToPath(new URL('../../test/fixtures/quarantine/run_conftest.py', import.meta.url));
+      const run = spawnSync('python3', ['-I', '-B', driver, dir], { input: JSON.stringify([...Object.keys(skipped), ...ran]), encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual(JSON.parse(run.stdout), skipped);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

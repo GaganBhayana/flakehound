@@ -22,7 +22,7 @@ tests/test_api.py::test_upload[large]  # flakehound: quarantined until 2027-02-1
 tests/test_slow.py::test_report  # skipped by hand, see #17
 ```
 
-An entry without parameters skips every parametrised case of that test; `test_x[1]` skips only that case. FlakeHound only removes lines in exactly the form it writes, and refuses node ids holding `#`, a line break or another control character.
+Each entry names one test: an entry without parameters skips every parametrised case of that test, and `test_x[1]` skips only that case. An entry for a class or a file (`tests/test_db.py::TestPool`) skips nothing. FlakeHound only removes lines in exactly the form it writes, and refuses node ids holding `#`, a line break or another control character.
 
 Add this to the `conftest.py` at the pytest rootdir (merge it into an existing `pytest_collection_modifyitems` hook if you have one) so pytest skips the listed tests:
 
@@ -43,8 +43,9 @@ def pytest_collection_modifyitems(config, items):
         if node_id.strip():
             notes[node_id.strip()] = note.strip() or "quarantined"
     for item in items:
-        head, sep, name = item.nodeid.rpartition("::")
-        reason = notes.get(item.nodeid) or notes.get(head + sep + name.split("[", 1)[0])
+        # Parameters start at the first "[" after the file: a parameter id may hold "::".
+        path, sep, name = item.nodeid.partition("::")
+        reason = notes.get(item.nodeid) or notes.get(path + sep + name.split("[", 1)[0])
         if reason:
             item.add_marker(pytest.mark.skip(reason=reason))
 ```
