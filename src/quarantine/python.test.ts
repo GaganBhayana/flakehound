@@ -73,13 +73,16 @@ describe('quarantinePytestTest', () => {
       'import pytest as pt\n\ndef test_a():\n    pass\n',
       'def setup():\n    import pytest\n\ndef test_a():\n    pass\n',
     ];
-    for (const source of cases) assert.equal(code(quarantinePytestTest(source, { name: 'test_a' }, MARK)), 'unsupported', source);
+    for (const source of cases) {
+      assert.equal(code(quarantinePytestTest(source, { name: 'test_a' }, MARK)), 'use_list', source);
+      assert.equal(code(unquarantinePytestTest(source, { name: 'test_a' })), 'use_list', source);
+    }
   });
 
   it('refuses a test above the import, where the decorator would raise NameError', () => {
     const source = 'def test_a():\n    pass\n\nimport pytest\n\nclass TestB:\n    def test_b(self):\n        pass\n';
     const refused = quarantinePytestTest(source, { name: 'test_a' }, MARK);
-    assert.equal(code(refused), 'unsupported');
+    assert.equal(code(refused), 'use_list');
     assert.match(!refused.ok ? refused.message : '', /import pytest` before it/);
     assert.equal(quarantinePytestTest(source, { name: 'TestB::test_b' }, MARK).ok, true);
   });

@@ -52,8 +52,9 @@ const IMPORT = /^import[ \t]+([^#\r\n;]*)/;
  * `name` is the function name, optionally with its classes (`TestDb::test_connect`), a file
  * part (`tests/test_db.py::…`) or parameters (`test_x[1]` edits `test_x`). With a file part the
  * name is a full pytest node id, so `tests/test_db.py::test_x` means the module-level function.
- * A file that does not `import pytest` at module level before the test is `unsupported`, since
- * the decorator would fail with a `NameError`; a test already skipped with a decorator
+ * A file that does not `import pytest` at module level before the test is `use_list`, since
+ * the decorator would fail with a `NameError`: put the test on the quarantine list
+ * (`addToQuarantineList` in `list.ts`) instead; a test already skipped with a decorator
  * (`pytest.mark.skip`, `skipif`, `unittest.skip` …) is `already_skipped`.
  * {@link unquarantinePytestTest} reverts the edit byte for byte. Throws a `RangeError` for an
  * invalid target or mark.
@@ -68,7 +69,7 @@ export function quarantinePytestTest(source: string, target: EditTarget, mark: Q
   if (texts.some((text) => NOTE_DECORATOR.test(text))) return fail('already_quarantined', test, 'is already quarantined');
   if (texts.some((text) => SKIP_DECORATOR.test(text))) return fail('already_skipped', test, 'is already skipped');
   if (!importsPytest(source, lines, test.start)) {
-    return fail('unsupported', test, 'is in a file that does not `import pytest` before it; add it to the quarantine list instead');
+    return fail('use_list', test, 'is in a file that does not `import pytest` before it; add it to the quarantine list instead');
   }
   const indent = source.slice(test.start, firstOf(source, test.start));
   const decorator = `${indent}@pytest.mark.skip(reason="${note}")${lineBreakAt(source, test.start)}`;
@@ -78,16 +79,20 @@ export function quarantinePytestTest(source: string, target: EditTarget, mark: Q
 /**
  * Reverts {@link quarantinePytestTest}: removes the FlakeHound `@pytest.mark.skip` line right
  * above the test's `def`. Returns `not_quarantined` when that line is anything else, so a skip
- * written by hand, or a note moved elsewhere, is never touched. Throws a `RangeError` for an
- * invalid target.
+ * written by hand, or a note moved elsewhere, is never touched. In a file without
+ * `import pytest` it returns `use_list`, since FlakeHound can only have quarantined that test
+ * on the quarantine list. Throws a `RangeError` for an invalid target.
  */
 export function unquarantinePytestTest(source: string, target: EditTarget): EditResult {
   checkTarget(target);
   const found = findTarget(source, target);
   if (!found.ok) return found;
-  const { test } = found;
+  const { test, lines } = found;
   const last = test.decorators.at(-1);
   if (last === undefined || nextLineStart(source, last.start) !== test.start || !NOTE_DECORATOR.test(lineText(source, last.start))) {
+    if (!importsPytest(source, lines, test.start)) {
+      return fail('use_list', test, 'has no FlakeHound skip and is in a file that does not `import pytest` before it; remove it from the quarantine list instead');
+    }
     return fail('not_quarantined', test, 'has no FlakeHound skip right above it');
   }
   return { ok: true, text: source.slice(0, last.start) + source.slice(test.start), line: test.line };
@@ -256,7 +261,7 @@ function lineText(source: string, offset: number): string {
   return source.slice(offset, end === -1 ? source.length : end);
 }
 
-function fail(code: 'already_quarantined' | 'already_skipped' | 'unsupported' | 'not_quarantined', test: PyTest, why: string): EditFailure {
+function fail(code: 'already_quarantined' | 'already_skipped' | 'not_quarantined' | 'use_list', test: PyTest, why: string): EditFailure {
   const name = [...test.classes, test.name].join('::');
   return { ok: false, code, message: `test ${JSON.stringify(name.slice(0, 200))} on line ${test.line} ${why}`, lines: [test.line] };
 }
