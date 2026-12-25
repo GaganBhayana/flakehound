@@ -41,6 +41,8 @@ Pure logic in `src/junit/`, `src/stats/`, `src/cluster/`, `src/quarantine/`; I/O
 
 Storage (`src/store/`): a `ResultStore` interface with an in-memory adapter and a PostgreSQL adapter over the tables in `src/store/schema.sql`. The PostgreSQL adapter takes an injected `query(sql, params)` function, so no database driver is a dependency yet; the driver is chosen (and recorded here) when the ingest server (FH-012) is wired up. Uploads are kept once per repository, run id, attempt, job and runner OS, so matrix legs that share a job id and OS keep only the first upload until the payload carries the matrix values.
 
+Detector job (`src/jobs/detect.ts`): `runDetectJob(meta, { store, rest, botLogin })` runs after an upload is stored. It reads 30 days of the repository's history, labels tests with `detectFlaky` from results before this run attempt only, and groups this attempt's failures. For a pull request run (`<number>/merge`) whose failed tests are all known flaky it creates or updates one sticky comment (marker `<!-- flakehound:pr-summary -->`, only the bot's own comment counts) through forge-core's `upsertStickyComment`. A new failure creates no comment, but an existing FlakeHound comment is updated so it stops saying "safe to rerun". Push runs and runs without failures do nothing.
+
 ## Milestones
 
 | Milestone | Target | Scope |
