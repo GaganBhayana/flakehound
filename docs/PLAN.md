@@ -39,6 +39,8 @@ Action (upload) ─► ingest API ─► parse + normalise ─► store results 
 
 Pure logic in `src/junit/`, `src/stats/`, `src/cluster/`, `src/quarantine/`; I/O on forge-core.
 
+Storage (`src/store/`): a `ResultStore` interface with an in-memory adapter and a PostgreSQL adapter over the tables in `src/store/schema.sql`. The PostgreSQL adapter takes an injected `query(sql, params)` function, so no database driver is a dependency yet; the driver is chosen (and recorded here) when the ingest server (FH-012) is wired up. Uploads are kept once per repository, run id, attempt, job and runner OS, so matrix legs that share a job id and OS keep only the first upload until the payload carries the matrix values.
+
 ## Milestones
 
 | Milestone | Target | Scope |
