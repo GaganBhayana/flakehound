@@ -24,7 +24,7 @@ export const APPEND_SQL = `WITH up AS (
 ), r AS (
   SELECT (e.position - 1)::integer AS position, e.value->>'test_id' AS test_id, e.value->>'suite' AS suite,
     e.value->>'classname' AS classname, e.value->>'name' AS name, e.value->>'file' AS file,
-    e.value->>'status' AS status, (e.value->>'duration_ms')::integer AS duration_ms,
+    e.value->>'status' AS status, (e.value->>'duration_ms')::bigint AS duration_ms,
     (e.value->>'rerun_failures')::integer AS rerun_failures, e.value->>'message' AS message,
     e.value->>'stack' AS stack, e.value->>'output' AS output
   FROM jsonb_array_elements($10::jsonb) WITH ORDINALITY AS e(value, position)

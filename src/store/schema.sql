@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS results (
   position       integer NOT NULL,
   test_id        text    NOT NULL,
   status         text    NOT NULL CHECK (status IN ('passed', 'failed', 'error', 'skipped')),
-  duration_ms    integer NOT NULL,
+  duration_ms    bigint  NOT NULL, -- normaliseJunit allows any safe integer, past int4
   rerun_failures integer,
   message        text,
   stack          text,

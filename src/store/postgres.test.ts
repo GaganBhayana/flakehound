@@ -51,3 +51,10 @@ test('a repeated upload reported by the database maps to stored: false', async (
   const store = createPostgresStore(async () => ({ rows: [{ stored: 0, results: 0 }] }));
   assert.deepEqual(await store.append(meta(), [result('a')]), { stored: false, results: 0 });
 });
+
+test('duration_ms is a bigint, so a JUnit time past 24.8 days still stores', () => {
+  // parseDuration returns any safe integer of milliseconds; an integer column overflows
+  // at 2^31 - 1 (time="2147484" seconds) and the whole upload would be refused.
+  assert.match(SCHEMA, /^\s+duration_ms\s+bigint\b/m);
+  assert.match(APPEND_SQL, /'duration_ms'\)::bigint AS duration_ms/);
+});
