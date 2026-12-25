@@ -165,3 +165,29 @@ AI explanations and quarantine PRs are FH-015 and FH-016. These cover the dashbo
 - Depends on: FH-011, FH-016
 - Goal: `docs/quickstart.md` (add the Action, set permissions, read the first report), `docs/privacy.md` (what is uploaded and stored, per PLAN's privacy rule) and `docs/self-hosting.md` (the Postgres schema and settings), linked from the README.
 - Acceptance: a test checks relative links, and that the workflow example's inputs match `action.yml`.
+
+## Documentation (owner request, 25 Dec 2026)
+
+These two tasks belong to no milestone and do not hold up a release. The docs describe the code on `main` when the PR opens. Anything that is not built yet is labelled **Planned** with its task id, and is never shown as working. Commands and code samples in the docs must run against today's code. A chart may only show numbers that a command in this repository printed, with that command, the commit and the date under the chart; with no measured data, there is no chart.
+
+### FH-D1 Onboarding docs
+- Status: todo
+- Size: M
+- Depends on: none
+- Goal: a README "Quick start" that runs today's library on JUnit files: normalise a report with `normaliseJunit`, turn runs into observations, detect flaky tests with `detectFlaky`, rank them with `rankFlaky`, group failures with `groupFailures`, and print `renderWeeklyReport`. `src/index.ts` exports only `VERSION` today, so the docs import from module paths, or this task also exports the public functions (with a test). New pages in `docs/`, linked from the README:
+  - `getting-started.md`: Node 22.18+ and running from source.
+  - `configuration.md`: the `detectFlaky` settings (`minRuns`, `minFlipRate`, `minFailureRate`, `confidence`) and the quarantine note format.
+  - `troubleshooting.md`: XML the parser refuses, unknown frameworks, and too few runs to decide.
+  - `architecture.md`: Mermaid diagrams of the modules and of the main flow (upload → parse → detect → cluster → explain → act).
+  The upload Action, ingest API, storage, PR comments, AI explanations and the dashboard (FH-011 to FH-019) are labelled Planned. FH-020 later adds the quick start for the hosted flow.
+- Acceptance: a test checks every relative link and anchor in `README.md` and `docs/`. Each Mermaid block uses `flowchart`, `sequenceDiagram`, `classDiagram` or `stateDiagram-v2`, and the PR says it rendered with `mmdc`. Every code sample is a file run by a test on JUnit fixtures in `test/fixtures/`.
+
+### FH-D2 Use-case guide
+- Status: todo
+- Size: M
+- Depends on: none
+- Goal: `docs/use-cases.md`, linked from the README:
+  - **Individual developer:** download JUnit artefacts from recent Actions runs, find the flaky tests, and quarantine one with the Jest/Vitest, pytest or Go edits or the pytest quarantine list (`docs/quarantine.md`).
+  - **Enterprise team:** a quarantine policy with expiry dates and tracking issues, wasted-time estimates for planning, and what is uploaded and kept.
+  Each scenario has an example that runs today, rollout steps, and permissions and privacy notes (test names and traces only). The hosted parts are labelled Planned. Charts follow the section rule above, for example a ranking computed from the committed fixtures.
+- Acceptance: the examples are files run by a test. A chart's numbers match what the example prints. Links are checked as in FH-D1.
