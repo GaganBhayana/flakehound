@@ -55,7 +55,8 @@ the upload. Nothing else from the workspace or the environment is sent.
 
 - Only files found by walking down from `GITHUB_WORKSPACE`; `.git` and `node_modules` are not searched.
 - Symbolic links are never followed: a matching link is skipped, a linked folder is not entered.
-- Files over 10,000,000 bytes, files that are not UTF-8, and names with control characters are skipped.
+- Files over 10,000,000 bytes, empty or whitespace-only files, files that are not UTF-8, and names
+  with control characters are skipped.
 - Files are taken in path order until `max-files` or `max-bytes` is reached; the rest are skipped.
 - The search stops after 100,000 directory entries or 32 folder levels.
 

@@ -12,7 +12,16 @@ export const MAX_DEPTH = 32;
 export const SKIPPED_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules']);
 
 /** Why a matching path was not uploaded. */
-export type SkipReason = 'symlink' | 'not-a-file' | 'bad-name' | 'too-large' | 'max-files' | 'max-bytes' | 'not-utf8' | 'unreadable';
+export type SkipReason =
+  | 'symlink'
+  | 'not-a-file'
+  | 'bad-name'
+  | 'too-large'
+  | 'empty'
+  | 'max-files'
+  | 'max-bytes'
+  | 'not-utf8'
+  | 'unreadable';
 
 /** A matching path that was left out, with the reason. */
 export interface SkippedFile {
@@ -91,7 +100,8 @@ export function globToRegExp(pattern: string): RegExp {
  * as UTF-8, within the limits. Symbolic links are never followed: a matching link is skipped
  * as `symlink`, a linked folder is not entered, and files are opened with `O_NOFOLLOW`. Only
  * paths found by walking down from `root` are read, so nothing outside it can be. `.git` and
- * `node_modules` are not searched. Files are taken in path order until a cap is reached.
+ * `node_modules` are not searched. Empty or whitespace-only files are skipped as `empty`. Files
+ * are taken in path order until a cap is reached.
  */
 export async function collectReports(root: string, patterns: readonly string[], limits: CollectLimits): Promise<CollectResult> {
   const regexps = patterns.map(globToRegExp);
@@ -161,11 +171,14 @@ async function readReport(file: string, maxFileBytes: number): Promise<{ xml: st
     const buffer = Buffer.alloc(stat.size);
     const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
     const bytes = buffer.subarray(0, bytesRead);
+    let xml: string;
     try {
-      return { xml: new TextDecoder('utf-8', { fatal: true }).decode(bytes), bytes: bytesRead };
+      xml = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
       return { reason: 'not-utf8' };
     }
+    // An empty report (a crashed test run) would make parseUpload refuse the whole upload.
+    return xml.trim() === '' ? { reason: 'empty' } : { xml, bytes: bytesRead };
   } catch {
     return { reason: 'unreadable' };
   } finally {

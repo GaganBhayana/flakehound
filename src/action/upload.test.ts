@@ -104,6 +104,21 @@ test('skips a symlinked report and escapes its name in the warning', async (t) =
   assert.ok(lines.some((l) => l.startsWith('::warning::') && l.includes('junit-%250Aevil.xml') && l.endsWith('symlink')));
 });
 
+test('an empty report is skipped and the other reports are still sent', async (t) => {
+  const root = await workspace(t);
+  await writeFile(join(root, 'reports/junit-crashed.xml'), '');
+  await writeFile(join(root, 'reports/TEST-blank.xml'), ' \n');
+  const calls: Call[] = [];
+  const outcome = await runUpload({ env: baseEnv(root), fetch: fakeFetch(202, calls), log: () => {}, now: NOW });
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.files, ['reports/TEST-com.example.xml', 'reports/junit.xml']);
+  assert.deepEqual(outcome.skipped, [
+    { path: 'reports/TEST-blank.xml', reason: 'empty' },
+    { path: 'reports/junit-crashed.xml', reason: 'empty' },
+  ]);
+  assert.equal(JSON.parse(calls[1]!.body!).reports.length, 2);
+});
+
 test('an upload error is a warning with exit code 0, or an error with fail-on-error', async (t) => {
   const root = await workspace(t);
   const lines: string[] = [];
