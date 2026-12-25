@@ -93,7 +93,7 @@ Status values: `todo`, `review (PR #n)`, `done (PR #n)`, `blocked: <reason>`. Si
 Tasks that need forge-core list it as an external dependency: they wait until forge-core v0.1.0 is tagged and this repo depends on it.
 
 ### FH-011 Upload GitHub Action
-- Status: review (PR #16)
+- Status: done (PR #16)
 - Size: M
 - Depends on: FH-003
 - Goal: `action.yml` (Node 22 action) and `src/action/upload.ts` that globs JUnit files (default `**/junit*.xml`, `**/TEST-*.xml`, configurable), reads run metadata from the standard `GITHUB_*` environment variables, checks the payload with `parseUpload`, and posts it to the ingest URL with the job's OIDC token. Caps the number of files and total bytes, skips symlinks and paths outside the workspace, and never fails the user's job on an upload error unless `fail-on-error: true`.
