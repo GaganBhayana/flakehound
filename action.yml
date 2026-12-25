@@ -1,0 +1,32 @@
+name: FlakeHound upload
+description: Upload this job's JUnit XML reports and run metadata to a FlakeHound ingest server.
+author: Gagan Bhayana
+inputs:
+  ingest-url:
+    description: Ingest endpoint, for example https://<your-server>/v1/uploads. Must be https (http only for localhost).
+    required: true
+  audience:
+    description: Audience of the GitHub Actions OIDC token sent with the upload.
+    required: false
+    default: flakehound
+  paths:
+    description: Workspace-relative glob patterns for JUnit files, one per line.
+    required: false
+    default: |
+      **/junit*.xml
+      **/TEST-*.xml
+  max-files:
+    description: Most reports sent (1 to 100).
+    required: false
+    default: '100'
+  max-bytes:
+    description: Most bytes sent across all reports (1 to 50000000).
+    required: false
+    default: '50000000'
+  fail-on-error:
+    description: Fail the job when the upload fails. By default a failed upload is only a warning.
+    required: false
+    default: 'false'
+runs:
+  using: node24
+  main: src/action/main.ts
