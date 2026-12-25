@@ -107,7 +107,7 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Acceptance: tests with a locally generated key pair and JWKS for a valid upload, a wrong audience, an expired token, a repo without an installation, an oversized body and invalid XML.
 
 ### FH-013 Storage schema and in-memory adapter
-- Status: review (PR #17)
+- Status: done (PR #17)
 - Size: M
 - Depends on: FH-003
 - Goal: `src/store/types.ts` defines a `ResultStore` (append observations idempotently by run id and attempt, read a test's history by repo and time window, list tests seen on a SHA). `src/store/memory.ts` implements it; `src/store/schema.sql` holds the Postgres tables and indexes sized for about 1 KB per result. The Postgres adapter takes an injected `query(sql, params)` function so the driver choice can be recorded in `docs/PLAN.md` before any runtime dependency is added.
