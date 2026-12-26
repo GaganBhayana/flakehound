@@ -114,7 +114,7 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Acceptance: a shared contract test suite run against the in-memory adapter (re-upload of the same attempt is a no-op, window queries, many repos); the schema file is checked for every column the adapter uses.
 
 ### FH-014 Detector job and PR comment
-- Status: todo
+- Status: done (PR #19)
 - Size: M
 - Depends on: FH-005, FH-007, FH-010, FH-013; external: forge-core v0.1.0 tag
 - Goal: `src/jobs/detect.ts` runs after each ingested run: reads recent history from the store, labels tests with FH-005, groups failures with FH-007, and when a pull request's run failed only on tests already known as flaky, posts or updates one sticky comment ("known flaky, safe to rerun") through forge-core's GitHub client.
