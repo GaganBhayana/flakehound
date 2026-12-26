@@ -1,21 +1,23 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
-import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { createServer, request, type Server } from 'node:http';
+import { createHmac, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { FakeHttpClient, jsonResponse } from 'forge-core/http';
 import { createMemoryStore } from '../store/memory.ts';
-import { createJwksKeySource, GITHUB_ACTIONS_ISSUER, MIN_REFETCH_MS, verifyOidcToken, type KeySource } from './oidc.ts';
-import { createIngestHandler, UPLOAD_PATH, type IngestDeps } from './server.ts';
+import { MAX_REPORT_LENGTH, MAX_REPORT_NAME_LENGTH, MAX_REPORTS, MAX_UPLOAD_LENGTH } from '../model.ts';
+import { CLOCK_SKEW_S, createJwksKeySource, GITHUB_ACTIONS_ISSUER, MIN_REFETCH_MS, verifyOidcToken, type KeySource } from './oidc.ts';
+import { createIngestHandler, DEFAULT_MAX_BODY_BYTES, UPLOAD_PATH, type IngestDeps } from './server.ts';
 
 const NOW = Date.parse('2026-12-26T00:00:00Z');
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const other = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1', use: 'sig', alg: 'RS256' }] };
 
+const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString('base64url');
+
 function jwt(claims: Record<string, unknown>, key: KeyObject = privateKey, kid = 'k1'): string {
-  const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString('base64url');
-  const input = `${enc({ alg: 'RS256', typ: 'JWT', kid })}.${enc(claims)}`;
+    const input = `${enc({ alg: 'RS256', typ: 'JWT', kid })}.${enc(claims)}`;
   return `${input}.${sign('RSA-SHA256', Buffer.from(input), key).toString('base64url')}`;
 }
 
@@ -42,6 +44,17 @@ const meta = {
   startedAt: '2026-12-25T23:59:00Z',
 };
 const xml = '<testsuite name="s"><testcase classname="c" name="ok"/><testcase classname="c" name="bad"><failure message="boom"/></testcase></testsuite>';
+
+/** Unsigned (`alg: none`) and HS256 tokens, the second keyed with the RSA public key as the HMAC secret. */
+function algorithmConfusion(): Array<[string, string]> {
+  const reason = 'token must be RS256 with a key id';
+  const body = enc(goodClaims);
+  const none = enc({ alg: 'none', typ: 'JWT', kid: 'k1' });
+  const hsInput = `${enc({ alg: 'HS256', typ: 'JWT', kid: 'k1' })}.${body}`;
+  const secret = publicKey.export({ format: 'pem', type: 'spki' });
+  const hs256 = `${hsInput}.${createHmac('sha256', secret).update(hsInput).digest('base64url')}`;
+  return [[`${none}.${body}.`, 'token is not a JWT'], [`${none}.${body}.AA`, reason], [hs256, reason]];
+}
 
 describe('ingest server', () => {
   const store = createMemoryStore();
@@ -94,6 +107,10 @@ describe('ingest server', () => {
       [jwt({ ...goodClaims, iss: 'https://evil.example' }), 'token issuer is wrong'],
       [undefined, 'missing bearer token'],
       ['not-a-jwt', 'token is not a JWT'],
+      [jwt(goodClaims, privateKey, 'unknown'), 'token is signed with an unknown key'],
+      [jwt({ ...goodClaims, nbf: NOW / 1000 + CLOCK_SKEW_S + 1 }), 'token is not valid yet'],
+      [jwt({ ...goodClaims, iat: NOW / 1000 + CLOCK_SKEW_S + 1 }), 'token is not valid yet'],
+      ...algorithmConfusion(),
     ] as const) {
       const res = await post(body, token);
       assert.deepEqual([res.status, res.json], [401, { error: reason }]);
@@ -104,6 +121,7 @@ describe('ingest server', () => {
     const body = { meta, reports: [{ name: 'junit.xml', xml }] };
     assert.equal((await post(body, jwt({ ...goodClaims, repository: 'octo/other' }))).json['error'], 'token is for another repository');
     assert.equal((await post(body, jwt({ ...goodClaims, run_id: '43' }))).json['error'], 'token is for another run');
+    assert.equal((await post(body, jwt({ ...goodClaims, run_attempt: '2' }))).json['error'], 'token is for another run attempt');
     const orphan = { meta: { ...meta, repo: 'lone/repo' }, reports: [{ name: 'junit.xml', xml }] };
     const res = await post(orphan, jwt({ ...goodClaims, repository: 'lone/repo' }));
     assert.deepEqual([res.status, res.json], [401, { error: 'the FlakeHound app is not installed on this repository' }]);
@@ -113,6 +131,55 @@ describe('ingest server', () => {
     const big = { meta, reports: [{ name: 'junit.xml', xml: `<t>${'x'.repeat(70 * 1024)}</t>` }] };
     const res = await post(big, jwt(goodClaims));
     assert.deepEqual([res.status, res.json], [413, { error: 'body is too large' }]);
+  });
+
+  it('replies 413 to a chunked body that grows past the cap without a content-length', async () => {
+    const reply = await new Promise<string>((resolve, reject) => {
+      const req = request(url, { method: 'POST', headers: { authorization: `Bearer ${jwt(goodClaims)}`, 'transfer-encoding': 'chunked' } }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => resolve(`${res.statusCode} ${text}`));
+      });
+      req.on('error', reject);
+      const chunk = Buffer.alloc(16 * 1024, 'x');
+      let sent = 0;
+      const write = (): void => {
+        while (sent < 8) {
+          sent++;
+          if (!req.write(chunk)) return void req.once('drain', write);
+        }
+        req.end();
+      };
+      write();
+    });
+    assert.equal(reply, '413 {"error":"body is too large"}');
+  });
+
+  it('fits the largest upload the Action can send in the default body cap, even when every byte is escaped', () => {
+    // Worst case: reports of only `"`, which JSON writes as two bytes each.
+    const reports = MAX_UPLOAD_LENGTH / MAX_REPORT_LENGTH;
+    const reportJson = Buffer.byteLength(JSON.stringify('"'.repeat(MAX_REPORT_LENGTH)));
+    const name = '名'.repeat(MAX_REPORT_NAME_LENGTH);
+    const rest = Buffer.byteLength(JSON.stringify({ meta, reports: Array.from({ length: MAX_REPORTS }, () => ({ name, xml: '' })) }));
+    assert.ok(reports * reportJson + rest <= DEFAULT_MAX_BODY_BYTES);
+  });
+
+  it('still replies 202 when the onStored hook fails, so a retry is not needed', async () => {
+    const own = createMemoryStore();
+    const handler = createIngestHandler({ ...deps, store: own, onStored: () => Promise.reject(new Error('queue down')) });
+    const failing = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((resolve) => failing.listen(0, '127.0.0.1', resolve));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(failing.address() as AddressInfo).port}${UPLOAD_PATH}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${jwt(goodClaims)}` },
+        body: JSON.stringify({ meta, reports: [{ name: 'junit.xml', xml }] }),
+      });
+      assert.deepEqual([res.status, await res.json()], [202, { accepted: 2, stored: true }]);
+      assert.equal((await own.testsOnSha({ repo: 'octo/app', sha: meta.sha })).length, 2);
+    } finally {
+      await new Promise<void>((resolve) => failing.close(() => resolve()));
+    }
   });
 
   it('replies 400 to invalid XML, an invalid payload and non-JSON without echoing the input', async () => {
@@ -151,5 +218,25 @@ describe('createJwksKeySource', () => {
     assert.equal(await keys.key('k2'), undefined);
     assert.equal(http.requests.length, 2);
     assert.ok(await keys.key('k1'), 'cached key survives a failed refetch');
+  });
+
+  it('makes lookups that arrive during a fetch wait for it, so a cold start refuses no one', async () => {
+    const http = new FakeHttpClient(() => jsonResponse(200, jwks));
+    const keys = createJwksKeySource({ http, now: () => NOW });
+    const found = await Promise.all([keys.key('k1'), keys.key('k1'), keys.key('k1')]);
+    assert.deepEqual(found.map((key) => key !== undefined), [true, true, true]);
+    assert.equal(http.requests.length, 1);
+  });
+});
+
+describe('verifyOidcToken', () => {
+  const keys: KeySource = { key: async (kid) => (kid === 'k1' ? publicKey : undefined) };
+  const check = (claims: Record<string, unknown>) => verifyOidcToken(jwt(claims), { keys, audience: 'flakehound', now: NOW });
+
+  it('accepts an expiry inside the clock skew and an audience list, and refuses one just past it', async () => {
+    assert.equal((await check({ ...goodClaims, exp: NOW / 1000 - CLOCK_SKEW_S + 1 })).ok, true);
+    assert.equal((await check({ ...goodClaims, aud: ['other', 'flakehound'] })).ok, true);
+    assert.deepEqual(await check({ ...goodClaims, exp: NOW / 1000 - CLOCK_SKEW_S }), { ok: false, reason: 'token has expired' });
+    assert.deepEqual(await check({ ...goodClaims, exp: String(goodClaims.exp) }), { ok: false, reason: 'token has expired' });
   });
 });

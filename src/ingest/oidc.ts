@@ -43,7 +43,7 @@ export interface JwksOptions {
 /**
  * A {@link KeySource} that reads RSA keys from a JWKS URL through forge-core's HTTP client and
  * caches them for `ttlMs`. An unknown `kid` refetches at most once per {@link MIN_REFETCH_MS}.
- * A failed fetch keeps the keys already cached.
+ * A failed fetch keeps the keys already cached. Lookups made while a fetch is running wait for it.
  */
 export function createJwksKeySource(options: JwksOptions): KeySource {
   const { http, url = GITHUB_ACTIONS_JWKS_URL, ttlMs = DEFAULT_JWKS_TTL_MS, now = Date.now } = options;
@@ -75,11 +75,18 @@ export function createJwksKeySource(options: JwksOptions): KeySource {
     }
     keys = next;
   };
+  // Callers that arrive while a fetch is running wait for it instead of reading the old keys.
+  let inFlight: Promise<void> | undefined;
 
   return {
     async key(kid: string): Promise<KeyObject | undefined> {
       const age = now() - fetchedAt;
-      if (age >= ttlMs || (!keys.has(kid) && age >= MIN_REFETCH_MS)) await refresh();
+      if (inFlight === undefined && (age >= ttlMs || (!keys.has(kid) && age >= MIN_REFETCH_MS))) {
+        inFlight = refresh().finally(() => {
+          inFlight = undefined;
+        });
+      }
+      if (inFlight !== undefined) await inFlight;
       return keys.get(kid);
     },
   };

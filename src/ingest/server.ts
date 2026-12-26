@@ -6,8 +6,12 @@ import type { TokenCheck } from './oidc.ts';
 
 /** Path the upload Action posts to. */
 export const UPLOAD_PATH = '/v1/uploads';
-/** Largest request body accepted, in bytes: the payload's report limit plus room for metadata and JSON escaping. */
-export const DEFAULT_MAX_BODY_BYTES = MAX_UPLOAD_LENGTH + 1024 * 1024;
+/**
+ * Largest request body accepted, in bytes. The upload Action sends at most {@link MAX_UPLOAD_LENGTH}
+ * bytes of reports, and JSON escaping turns each `"`, `\\`, newline, tab and CR into two bytes,
+ * so its body can need up to twice that; 1 MiB more leaves room for metadata and report names.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 2 * MAX_UPLOAD_LENGTH + 1024 * 1024;
 /** Most problems listed in a 400 reply. */
 export const MAX_PROBLEMS = 20;
 
@@ -19,7 +23,11 @@ export interface IngestDeps {
   readonly installationFor: (repo: string) => Promise<number | undefined>;
   readonly store: ResultStore;
   readonly maxBodyBytes?: number;
-  /** Called after each stored upload, for example to queue the detector job. */
+  /**
+   * Called after each stored upload, for example to queue the detector job. The results are
+   * already stored, so an error it throws is ignored and the reply is still 202: it must
+   * handle its own failures (a client retry gets `stored: false` and does not call it again).
+   */
   readonly onStored?: (upload: { meta: RunMeta; installationId: number; results: number }) => void | Promise<void>;
 }
 
@@ -81,7 +89,13 @@ async function handleUpload(req: IncomingMessage, deps: IngestDeps): Promise<Rep
   if (problems.length > 0) return fail(400, 'invalid JUnit XML', problems.slice(0, MAX_PROBLEMS));
 
   const stored = await deps.store.append({ ...meta, repo: claims.repository }, results);
-  if (stored.stored) await deps.onStored?.({ meta: { ...meta, repo: claims.repository }, installationId, results: stored.results });
+  if (stored.stored) {
+    try {
+      await deps.onStored?.({ meta: { ...meta, repo: claims.repository }, installationId, results: stored.results });
+    } catch {
+      // The upload is stored; replying 500 would make the client retry into `stored: false`.
+    }
+  }
   return { status: 202, body: { accepted: results.length, stored: stored.stored } };
 }
 
