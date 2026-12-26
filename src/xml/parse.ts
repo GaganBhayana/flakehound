@@ -76,6 +76,13 @@ function position(input: string, at: number): { line: number; column: number } {
   return { line, column: at - lineStart + 1 };
 }
 
+/**
+ * Characters XML 1.0 never allows literally: C0 controls other than tab, LF and CR, U+FFFE,
+ * U+FFFF and unpaired surrogates. A NUL in a test name would otherwise reach storage, and
+ * PostgreSQL `jsonb` refuses it.
+ */
+const INVALID_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
 function validCodePoint(cp: number): boolean {
   return cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
 }
@@ -238,7 +245,8 @@ function parseDocument(input: string, options: Required<XmlParseOptions>): XmlEl
  * five predefined entities and numeric character references are expanded, and nesting
  * depth and input size are capped. Line endings are normalised first (`\r\n` and a lone
  * `\r` become `\n`, as XML 1.0 section 2.11 requires), so text, CDATA and attribute values
- * never contain a literal carriage return unless it was written as `&#13;`.
+ * never contain a literal carriage return unless it was written as `&#13;`. Characters XML
+ * forbids, written literally (a NUL, other C0 controls, U+FFFE/U+FFFF, a lone surrogate), are errors.
  * Returns the first error with its line and column. Throws a `RangeError` for invalid options.
  */
 export function parseXml(input: string, options: XmlParseOptions = {}): XmlResult {
@@ -253,6 +261,12 @@ export function parseXml(input: string, options: XmlParseOptions = {}): XmlResul
     return { ok: false, error: { message: `input is larger than ${settings.maxBytes} bytes`, line: 1, column: 1 } };
   }
   const text = input.replace(/\r\n?/g, '\n');
+  const bad = INVALID_CHARACTER.exec(text);
+  if (bad !== null) {
+    const cp = bad[0].codePointAt(0) ?? 0;
+    const name = `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
+    return { ok: false, error: { message: `${name} is not a valid XML character`, ...position(text, bad.index) } };
+  }
   try {
     return { ok: true, value: parseDocument(text, settings) };
   } catch (error) {

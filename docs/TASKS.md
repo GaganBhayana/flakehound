@@ -100,7 +100,7 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Acceptance: tests that run the entry with a fake environment, a temp workspace and a fake `fetch`: files found, caps applied, a symlink skipped, upload error tolerated and reported, and a missing OIDC token (the workflow lacks `permissions: id-token: write`) reported with that hint; `docs/` has a workflow example that sets the permission.
 
 ### FH-012 Ingest API with per-installation auth
-- Status: todo
+- Status: done (PR #18)
 - Size: M
 - Depends on: FH-003, FH-013; external: forge-core v0.1.0 tag
 - Goal: `src/ingest/server.ts`: a `node:http` handler for `POST /v1/uploads` that verifies the GitHub Actions OIDC token (issuer, audience, `repository` claim, signature against the cached JWKS), maps the repository to its installation, caps the body size, validates the payload, normalises the JUnit files and stores the observations. Replies 202 with a count; 400/401/413 with a short reason and no echo of the input.
