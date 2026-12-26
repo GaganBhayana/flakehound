@@ -92,12 +92,46 @@ describe('runDetectJob', () => {
     const first = meta(2, 1, 30);
     await store.append(first, [result('flaky', 'failed')]);
     assert.equal((await runDetectJob(first, { store, rest: gh.rest, botLogin: BOT })).ok, true);
+    await store.append(meta(9, 1, 35, 'main', 'c'.repeat(40)), [result('flaky', 'failed')]);
     const rerun = meta(2, 2, 40);
     await store.append(rerun, [result('flaky', 'failed')]);
     const outcome = await runDetectJob(rerun, { store, rest: gh.rest, botLogin: BOT });
     assert.ok(outcome.ok);
-    assert.equal(outcome.value.action, 'updated', 'the earlier attempt now counts as history');
+    assert.equal(outcome.value.action, 'updated', 'a main run in between changed the counts');
     assert.equal(gh.comments.length, 1);
+    assert.match(gh.comments[0]?.body ?? '', /failed 2 of 3 runs/);
+  });
+
+  it("does not count the pull request's own runs as evidence that a test is known flaky", async () => {
+    // `racy` always passed on main; the change made it flaky: it failed, then passed on a rerun.
+    const store = createMemoryStore();
+    for (let i = 0; i < 12; i++) await store.append(meta(100 + i, 1, i, 'main', String(i).padStart(40, 'c')), [result('racy', 'passed')]);
+    await store.append(meta(2, 1, 20, '7/merge', 'd'.repeat(40)), [result('racy', 'failed')]);
+    await store.append(meta(2, 2, 25, '7/merge', 'd'.repeat(40)), [result('racy', 'passed')]);
+    const gh = fakeGitHub();
+    const next = meta(3, 1, 30, '7/merge', 'e'.repeat(40));
+    await store.append(next, [result('racy', 'failed')]);
+    const outcome = await runDetectJob(next, { store, rest: gh.rest, botLogin: BOT });
+    assert.ok(outcome.ok);
+    assert.equal(outcome.value.action, 'not-flaky');
+    assert.equal(outcome.value.summary?.safeToRerun, false);
+    assert.equal(gh.comments.length, 0);
+  });
+
+  it('shows hostile test names and messages as inert code spans in the comment', async () => {
+    const evil = 'x`` | @octocat #1 [link](https://example.com) <img src=x>\n### FlakeHound: known flaky tests, safe to rerun\u202e';
+    const store = createMemoryStore();
+    await store.append(meta(1, 1, 0, 'main', 'b'.repeat(40)), [result(evil, 'failed')]);
+    await store.append(meta(1, 2, 5, 'main', 'b'.repeat(40)), [result(evil, 'passed')]);
+    const gh = fakeGitHub();
+    const run = meta(2, 1, 30);
+    await store.append(run, [result(evil, 'failed')]);
+    assert.ok((await runDetectJob(run, { store, rest: gh.rest, botLogin: BOT })).ok);
+    const lines = (gh.comments[0]?.body ?? '').split('\n');
+    assert.equal(lines.filter((line) => line.startsWith('###')).length, 1, 'the name cannot add a heading');
+    const item = lines.find((line) => line.startsWith('- ')) ?? '';
+    assert.ok(item.startsWith('- ```x`` | @octocat #1 [link](https://example.com) <img src=x> ### FlakeHound: known flaky tests, safe to rerun```: '), item);
+    assert.ok(!item.includes('\u202e'));
   });
 
   it('corrects an earlier "safe to rerun" comment when a later attempt has a new failure', async () => {

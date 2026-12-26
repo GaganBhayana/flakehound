@@ -56,7 +56,8 @@ function sameAttempt(a: RunMeta, b: RunMeta): boolean {
 
 /**
  * Runs after an upload is stored. Reads the repository's recent history, labels tests with
- * `detectFlaky` using only results from before this run attempt, groups this attempt's failures
+ * `detectFlaky` using only results from before this run attempt and from other refs than this
+ * pull request's (so a test the change itself made flaky is not "known flaky"), groups this attempt's failures
  * with `groupFailures`, and when the run is for a pull request and every failed test is known
  * flaky, creates or updates one sticky comment ("known flaky, safe to rerun"). When a failure is
  * not known flaky, no comment is created, but an existing FlakeHound comment is updated so it does
@@ -74,7 +75,8 @@ export async function runDetectJob(meta: RunMeta, deps: DetectJobDeps): Promise<
   const before: Observation[] = [];
   for (const o of observations) {
     if (sameAttempt(o.meta, meta)) current.push(o);
-    else if (o.meta.startedAt <= meta.startedAt) before.push(o);
+    // The pull request's own runs are not evidence: flakiness the change introduced is not "known".
+    else if (o.meta.startedAt <= meta.startedAt && o.meta.branch !== meta.branch) before.push(o);
   }
 
   const failures = groupFailures(current);
