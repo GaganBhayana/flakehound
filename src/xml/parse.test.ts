@@ -202,3 +202,21 @@ test('childElements filters by name and skips text', () => {
   assert.equal(childElements(root, 'a').length, 2);
   assert.deepEqual(childElements(root, 'z'), []);
 });
+
+test('literal characters XML forbids are errors with their position', () => {
+  for (const [input, name, column] of [
+    ['<t name="a\u0000b"/>', 'U+0000', 11],
+    ['<t>x\u001by</t>', 'U+001B', 5],
+    ['<t>\uffff</t>', 'U+FFFF', 4],
+    ['<t>\ud800</t>', 'U+D800', 4],
+    ['<t>\udc00</t>', 'U+DC00', 4],
+  ] as const) {
+    const result = parseXml(input);
+    assert.equal(result.ok, false, name);
+    if (!result.ok) {
+      assert.equal(result.error.message, `${name} is not a valid XML character`);
+      assert.deepEqual([result.error.line, result.error.column], [1, column]);
+    }
+  }
+  assert.equal(parseXml('<t>\t\n😀\ud83d\ude00</t>').ok, true);
+});
