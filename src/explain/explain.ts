@@ -12,11 +12,11 @@ export type CauseCategory = (typeof CAUSE_CATEGORIES)[number];
 
 /** Most failure samples put in the prompt; later ones are left out. */
 export const MAX_PROMPT_SAMPLES = 5;
-/** Characters of one sample (message and stack) put in the prompt. */
+/** Characters of one sample (message and stack) put in the prompt, after neutralising. */
 export const MAX_SAMPLE_CHARS = 4_000;
-/** Characters of the test source put in the prompt. */
+/** Characters of the test source put in the prompt, after neutralising. */
 export const MAX_SOURCE_CHARS = 8_000;
-/** Characters of each of the test's suite, name and file put in the prompt. */
+/** Characters of each of the test's suite, name and file put in the prompt, after neutralising. */
 export const MAX_NAME_CHARS = 300;
 /** Output tokens asked for. */
 export const EXPLAIN_MAX_OUTPUT_TOKENS = 512;
@@ -64,11 +64,20 @@ export interface FailureExplanation {
 /**
  * Outcome of {@link explainCluster}. `skipped` makes no call. A failure's `message` is fixed
  * text plus counts and schema paths; it never quotes the answer, the samples or the source.
+ * A failure's `attempts` and `costUsd` are the answers received and paid for this cluster
+ * before it failed; they are absent when none was (or the provider threw), so a failed
+ * cluster that cost money never looks free.
  */
 export type ExplainOutcome =
   | { readonly status: 'ok'; readonly explanation: FailureExplanation; readonly model: string; readonly attempts: number; readonly costUsd: number }
   | { readonly status: 'skipped'; readonly reason: 'already-explained' | 'no-samples' }
-  | { readonly status: 'failed'; readonly reason: 'budget' | 'provider' | 'invalid-answer'; readonly message: string };
+  | {
+      readonly status: 'failed';
+      readonly reason: 'budget' | 'provider' | 'invalid-answer';
+      readonly message: string;
+      readonly attempts?: number;
+      readonly costUsd?: number;
+    };
 
 /** Options for {@link explainCluster}. */
 export interface ExplainOptions {
@@ -117,26 +126,27 @@ export function explanationKey(input: Pick<ExplainInput, 'repo' | 'test' | 'clus
  * new clusters cost anything; so is one with no failure text. The prompt holds up to
  * {@link MAX_PROMPT_SAMPLES} non-blank samples, each cut to {@link MAX_SAMPLE_CHARS}, the test
  * source cut to {@link MAX_SOURCE_CHARS} and the test's names, each fenced with forge-core's
- * `asUntrustedData` in the user message. Every request goes through `ledger`, so a call it
+ * `asUntrustedData` in the user message. Texts are neutralised (`neutraliseUntrusted`) before
+ * they are cut, so NFKC expansion cannot grow them past the caps. Every request goes through `ledger`, so a call it
  * cannot afford is never sent. The answer is read and checked against a schema by forge-core's
  * `completeJson` (closed category list, confidence from 0 to 1), which asks again up to
  * `maxRepairs` times. Evidence is kept only when its quote, trimmed, has no line break, has at
  * least {@link MIN_QUOTE_CHARS} non-space characters and is an exact substring of the sample it
- * names as the model was shown it (forge-core's `neutraliseUntrusted` of the cut text); other
- * whitespace must match exactly. Expected failures (budget refused, provider error or throw, no
- * valid answer) come back as a `failed` outcome; only a `maxRepairs` outside 0–10 or an invalid
- * `nonce` throws.
+ * names as the model was shown it (neutralised and cut); other whitespace must match exactly.
+ * Expected failures (budget refused, provider error or throw, no valid answer) come back as a
+ * `failed` outcome; only a `maxRepairs` outside 0–10 (checked before anything else) or an
+ * invalid `nonce` throws.
  */
 export async function explainCluster(input: ExplainInput, options: ExplainOptions): Promise<ExplainOutcome> {
+  const maxRepairs = options.maxRepairs ?? 1;
+  if (!Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > 10) {
+    throw new RangeError(`maxRepairs must be an integer from 0 to 10, got ${String(maxRepairs)}`);
+  }
   const key = explanationKey(input);
   if (options.explained?.has(key) === true) return { status: 'skipped', reason: 'already-explained' };
   const sent = promptSamples(input.samples);
   if (sent.length === 0) return { status: 'skipped', reason: 'no-samples' };
 
-  const maxRepairs = options.maxRepairs ?? 1;
-  if (!Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > 10) {
-    throw new RangeError(`maxRepairs must be an integer from 0 to 10, got ${String(maxRepairs)}`);
-  }
   const request = buildExplainRequest(input, sent, options.nonce);
   let completion;
   try {
@@ -168,14 +178,16 @@ export async function explainCluster(input: ExplainInput, options: ExplainOption
 
 /**
  * The texts sent as samples: each non-blank sample's message and stack (the stack alone when
- * it starts with the message), cut to {@link MAX_SAMPLE_CHARS}, at most {@link MAX_PROMPT_SAMPLES}.
+ * it already contains the message, as `Error: <message>` stacks do), neutralised, trimmed and
+ * cut to {@link MAX_SAMPLE_CHARS}, at most {@link MAX_PROMPT_SAMPLES}.
  */
 export function promptSamples(samples: readonly FailureText[]): string[] {
   const texts: string[] = [];
   for (const { message = '', stack = '' } of samples) {
     if (texts.length >= MAX_PROMPT_SAMPLES) break;
-    const text = message.trim() !== '' && !stack.startsWith(message) ? `${message}\n${stack}` : stack;
-    if (text.trim() !== '') texts.push(clip(text.trim(), MAX_SAMPLE_CHARS));
+    const text = message.trim() !== '' && !stack.includes(message.trim()) ? `${message}\n${stack}` : stack;
+    const sent = cutNeutralised(text, MAX_SAMPLE_CHARS);
+    if (sent !== '') texts.push(sent);
   }
   return texts;
 }
@@ -184,35 +196,41 @@ export function promptSamples(samples: readonly FailureText[]): string[] {
 export function buildExplainRequest(input: ExplainInput, samples: readonly string[], nonce?: string): CompletionRequest {
   const fence = (label: string, text: string): string => asUntrustedData(label, text, nonce === undefined ? {} : { nonce });
   const { suite, name, file } = input.test;
-  const names = [`suite: ${clip(suite, MAX_NAME_CHARS)}`, `name: ${clip(name, MAX_NAME_CHARS)}`];
-  if (file !== undefined) names.push(`file: ${clip(file, MAX_NAME_CHARS)}`);
+  const names = [`suite: ${cutNeutralised(suite, MAX_NAME_CHARS)}`, `name: ${cutNeutralised(name, MAX_NAME_CHARS)}`];
+  if (file !== undefined) names.push(`file: ${cutNeutralised(file, MAX_NAME_CHARS)}`);
   const parts = [
     `Explain why this test fails intermittently. This failure mode was seen ${input.cluster.count} times; ` +
       `${samples.length} failure samples follow, numbered from 1, then the test source if available.`,
     fence('test', names.join('\n')),
     ...samples.map((text, index) => fence(`sample ${index + 1}`, text)),
   ];
-  if (input.source !== undefined && input.source.trim() !== '') {
-    const source = clip(input.source, MAX_SOURCE_CHARS);
-    parts.push(fence('test source', source.length < input.source.length ? `${source}\n[cut by FlakeHound]` : source));
+  const full = input.source === undefined ? '' : neutraliseUntrusted(input.source);
+  if (full.trim() !== '') {
+    const source = clip(full, MAX_SOURCE_CHARS);
+    parts.push(fence('test source', source.length < full.length ? `${source}\n[cut by FlakeHound]` : source));
   }
   return { system: SYSTEM, messages: [{ role: 'user', content: parts.join('\n\n') }], maxTokens: EXPLAIN_MAX_OUTPUT_TOKENS, json: true };
 }
 
 /** True when the trimmed `quote` is on one line of `sample` as the model saw it. */
 function quoteFound(sample: string, quote: string): boolean {
-  if (/[\n\r]/.test(quote) || quote.replace(/\s/g, '').length < MIN_QUOTE_CHARS) return false;
+  if (/[\n\r\u2028\u2029]/.test(quote) || quote.replace(/\s/g, '').length < MIN_QUOTE_CHARS) return false;
+  // `sample` is already neutralised; neutralising again is what the fence does, so this is the text shown.
   return neutraliseUntrusted(sample).includes(quote);
 }
 
-/** The `failed` outcome for a `completeJson` error, naming the first issue's path and code, never its text. */
+/**
+ * The `failed` outcome for a `completeJson` error, naming the first issue's path and code, never
+ * its text, with what earlier answers spent (`details` after an invalid answer, `details.completeJson`
+ * for a provider or budget error after a paid attempt).
+ */
 function failure(error: ForgeError): ExplainOutcome {
-  if (error.code === 'BUDGET_EXCEEDED') return { status: 'failed', reason: 'budget', message: 'the run budget refused the call' };
   const issues = error.details['issues'];
-  if (error.code !== 'INVALID_INPUT' || !Array.isArray(issues)) {
-    return { status: 'failed', reason: 'provider', message: `the model provider failed (${error.code})` };
-  }
-  const attempts = Number(error.details['attempts']);
+  const invalid = error.code === 'INVALID_INPUT' && Array.isArray(issues);
+  const spent = spend(invalid ? error.details : error.details['completeJson']);
+  if (error.code === 'BUDGET_EXCEEDED') return { status: 'failed', reason: 'budget', message: 'the run budget refused the call', ...spent };
+  if (!invalid) return { status: 'failed', reason: 'provider', message: `the model provider failed (${error.code})`, ...spent };
+  const attempts = spent.attempts ?? 0;
   const first = issues[0] as JsonOutputIssue | undefined;
   const why =
     first === undefined || first.code === 'invalid_json'
@@ -220,7 +238,20 @@ function failure(error: ForgeError): ExplainOutcome {
       : first.code === 'truncated'
         ? 'was cut off at the output token limit'
         : `does not match the explanation shape (${first.code}${first.path === '' ? '' : ` at ${first.path}`})`;
-  return { status: 'failed', reason: 'invalid-answer', message: `the answer ${why} after ${attempts} attempt(s)` };
+  return { status: 'failed', reason: 'invalid-answer', message: `the answer ${why} after ${attempts} attempt(s)`, ...spent };
+}
+
+/** `attempts` and `costUsd` from `completeJson` error details, when it reports a paid attempt. */
+function spend(details: unknown): { attempts?: number; costUsd?: number } {
+  if (typeof details !== 'object' || details === null) return {};
+  const { attempts, costUsd } = details as { attempts?: unknown; costUsd?: unknown };
+  if (!Number.isSafeInteger(attempts) || (attempts as number) < 1) return {};
+  return { attempts: attempts as number, ...(typeof costUsd === 'number' && Number.isFinite(costUsd) ? { costUsd } : {}) };
+}
+
+/** Neutralises untrusted text as the fence will, trims it, then cuts it to `max`, so the cap holds in the prompt. */
+function cutNeutralised(text: string, max: number): string {
+  return clip(neutraliseUntrusted(text).trim(), max);
 }
 
 /** Cuts text to `max` UTF-16 units without leaving half a surrogate pair. */
