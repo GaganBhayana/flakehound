@@ -121,7 +121,7 @@ Tasks that need forge-core list it as an external dependency: they wait until fo
 - Acceptance: tests with the in-memory store and forge-core's fake HTTP client for a known-flaky failure (comment), a new failure (no comment), a re-run (comment updated, not duplicated) and a push run with no PR.
 
 ### FH-015 Failure explainer with the forge-core LLM layer
-- Status: todo
+- Status: review
 - Size: M
 - Depends on: FH-007; external: forge-core v0.1.0 tag
 - Goal: `src/explain/explain.ts` builds a budgeted, guarded prompt for a new cluster (failure samples and test source wrapped with `asUntrustedData`) and parses a JSON answer `{ category: timing|ordering|shared-state|network|randomness|resource|unknown, confidence, evidence: [{ sample, quote }] }`, validated with forge-core's schema module. Quotes must appear in the samples; ones that don't are dropped. Only new clusters are explained.
